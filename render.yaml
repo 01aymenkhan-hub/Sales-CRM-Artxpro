@@ -1,0 +1,104 @@
+# Render Infrastructure-as-Code Blueprint for Sales CRM (Laravel 12 + Vite + PostgreSQL/MySQL)
+# Deploy via Render Dashboard -> New + -> Blueprint -> Connect 01aymenkhan-hub/Sales-CRM
+
+databases:
+  - name: sales-crm-db
+    databaseName: sales_crm
+    user: sales_crm_user
+    plan: free
+
+services:
+  - type: web
+    name: sales-crm
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    plan: free
+    healthCheckPath: /up
+    autoDeploy: true
+    envVars:
+      - key: APP_NAME
+        value: "Sales CRM"
+      - key: APP_ENV
+        value: production
+      - key: APP_DEBUG
+        value: "false"
+      # Generate once via `php artisan key:generate --show` (format: base64:...)
+      - key: APP_KEY
+        sync: false
+      # Optional override; automatically defaults to Render's HTTPS RENDER_EXTERNAL_URL if omitted
+      - key: APP_URL
+        sync: false
+      - key: TRUSTED_PROXIES
+        value: "*"
+      - key: LOG_CHANNEL
+        value: stderr
+      - key: LOG_LEVEL
+        value: warning
+
+      # Managed Render PostgreSQL (auto-wired from sales-crm-db above)
+      # To use external MySQL instead, switch DB_CONNECTION to mysql and set DB_URL / DB_HOST / DB_PORT / DB_DATABASE / DB_USERNAME / DB_PASSWORD
+      - key: DB_CONNECTION
+        value: pgsql
+      - key: DB_URL
+        fromDatabase:
+          name: sales-crm-db
+          property: connectionString
+      - key: DB_SSLMODE
+        value: require
+
+      # Sessions, Cache & Queues (database-backed, zero Redis required)
+      - key: SESSION_DRIVER
+        value: database
+      - key: SESSION_LIFETIME
+        value: "120"
+      - key: SESSION_SECURE_COOKIE
+        value: "true"
+      - key: SESSION_SAME_SITE
+        value: lax
+      - key: CACHE_STORE
+        value: database
+      - key: QUEUE_CONNECTION
+        value: database
+      - key: FILESYSTEM_DISK
+        value: local
+
+      # Startup automation
+      - key: RUN_MIGRATIONS
+        value: "true"
+      # Seeds Roles, Pipeline Stages, System Settings, Achievements & default Admin/Booker/Closer once (idempotent)
+      # Change to "false" after first deploy and update default passwords immediately!
+      - key: RUN_SEEDER
+        value: "true"
+      # Runs queue worker & scheduler inside the web service (set "false" if using dedicated Render Worker/Cron services)
+      - key: RUN_EMBEDDED_WORKER
+        value: "true"
+
+      # Mail (configure your SMTP provider when ready)
+      - key: MAIL_MAILER
+        value: log
+
+      # Optional Third-Party Integrations (fill in Render Dashboard -> Environment)
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
+      - key: ZOOM_ACCOUNT_ID
+        sync: false
+      - key: ZOOM_CLIENT_ID
+        sync: false
+      - key: ZOOM_CLIENT_SECRET
+        sync: false
+      - key: CLICKUP_CLIENT_ID
+        sync: false
+      - key: CLICKUP_CLIENT_SECRET
+        sync: false
+      - key: CLICKUP_WEBHOOK_SECRET
+        sync: false
+
+      # Optional Browser Web Push VAPID Keys (`php artisan notifications:generate-vapid-keys`)
+      - key: VAPID_SUBJECT
+        value: "mailto:admin@crm.test"
+      - key: VAPID_PUBLIC_KEY
+        sync: false
+      - key: VAPID_PRIVATE_KEY
+        sync: false

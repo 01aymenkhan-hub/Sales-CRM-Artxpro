@@ -1,0 +1,25 @@
+.git
+.gitignore
+.github
+.env
+.env.*
+!.env.example
+node_modules
+vendor
+public/build
+public/hot
+public/storage
+storage/logs/*
+storage/framework/cache/data/*
+storage/framework/sessions/*
+storage/framework/views/*
+storage/app/temp_imports/*
+tests
+phpunit.xml
+*.zip
+Sales CRM.zip
+database/*.sqlite
+database/sales_crm.sql
+.vscode
+.idea
+*.log

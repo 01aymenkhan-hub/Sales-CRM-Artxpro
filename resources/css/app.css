@@ -1,0 +1,1969 @@
+@import 'tailwindcss';
+@custom-variant dark (&:where(.dark, .dark *));
+
+@source '../../vendor/laravel/framework/src/Illuminate/Pagination/resources/views/*.blade.php';
+@source '../../storage/framework/views/*.php';
+@source '../**/*.blade.php';
+@source '../**/*.js';
+
+:root {
+    --brand-navy: #172554;
+    --brand-blue: #365CF5;
+    --brand-blue-hover: #2748D6;
+    --brand-purple: #7C5CFC;
+    --brand-teal: #13B8A6;
+    --brand-amber: #F59E0B;
+    --brand-rose: #F43F5E;
+
+    --bg-page: #F4F7FC;
+    --bg-card: #FFFFFF;
+    --bg-card-subtle: #F8FAFC;
+    --bg-sidebar: #0F1A38;
+    --bg-sidebar-hover: rgba(255, 255, 255, 0.08);
+    --bg-header: rgba(255, 255, 255, 0.88);
+    --border-color: #E2E8F0;
+    --border-subtle: #CBD5E1;
+
+    --text-primary: #0F172A;
+    --text-secondary: #475569;
+    --text-muted: #64748B;
+
+    --primary: #365CF5;
+    --primary-hover: #2748D6;
+    --emblem-start: #6EE7B7;
+    --emblem-mid: #10B981;
+    --emblem-end: #065F46;
+    --emblem-node: #34D399;
+
+    --popover-bg: rgba(255, 255, 255, 0.98);
+    --popover-border: #CBD5E1;
+    --popover-shadow: 0 18px 44px -12px rgba(15, 23, 42, 0.16), 0 4px 12px -4px rgba(15, 23, 42, 0.08);
+    --popover-subtle: #F8FAFC;
+    --popover-hover: rgba(54, 92, 245, 0.08);
+    --popover-selected-bg: rgba(54, 92, 245, 0.12);
+    --popover-selected-text: #2748D6;
+    --popover-accent: #365CF5;
+    --popover-accent-solid: #365CF5;
+    --popover-accent-contrast: #FFFFFF;
+    --ctrl-bg: #FFFFFF;
+    --ctrl-hover-border: #94A3B8;
+
+    --card-shadow: 0 1px 2px 0 rgba(15, 23, 42, 0.04), 0 4px 16px -4px rgba(15, 23, 42, 0.05);
+    --card-shadow-hover: 0 10px 28px -6px rgba(23, 37, 84, 0.12), 0 4px 10px -4px rgba(54, 92, 245, 0.08);
+}
+
+html.dark {
+    --bg-page: #090F1E;
+    --bg-card: #111A2E;
+    --bg-card-subtle: #18233B;
+    --bg-sidebar: #0B1224;
+    --bg-sidebar-hover: rgba(255, 255, 255, 0.07);
+    --bg-header: rgba(17, 26, 46, 0.88);
+    --border-color: #1F2D49;
+    --border-subtle: #2B3B5E;
+
+    --text-primary: #F8FAFC;
+    --text-secondary: #CBD5E1;
+    --text-muted: #94A3B8;
+
+    --primary: #4E72FF;
+    --primary-hover: #6988FF;
+
+    --popover-bg: #111A2E;
+    --popover-border: #2B3B5E;
+    --popover-shadow: 0 24px 54px -12px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(78, 114, 255, 0.22);
+    --popover-subtle: #18233B;
+    --popover-hover: rgba(78, 114, 255, 0.14);
+    --popover-selected-bg: rgba(78, 114, 255, 0.22);
+    --popover-selected-text: #93B0FF;
+    --popover-accent: #6988FF;
+    --popover-accent-solid: #4E72FF;
+    --popover-accent-contrast: #FFFFFF;
+    --ctrl-bg: #111A2E;
+    --ctrl-hover-border: #4E72FF;
+
+    --card-shadow: 0 2px 6px rgba(0, 0, 0, 0.35), 0 10px 24px -8px rgba(0, 0, 0, 0.45);
+    --card-shadow-hover: 0 14px 32px -6px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(78, 114, 255, 0.25);
+}
+
+/* ============================================================================
+   GAMIFICATION THEME: Midnight Blue (#0B1220) + Electric Blue (#2563EB) +
+   Sky Glow Progress & Sidebar (#60A5FA) + Championship Gold Badges (#F5C76B)
+   ============================================================================ */
+html[data-theme="gamification"] {
+    color-scheme: dark;
+    accent-color: #2563EB;
+
+    --bg-page: #0B1220;
+    --bg-card: #111B2E;
+    --bg-card-subtle: #16223A;
+    --bg-sidebar: #080E1A;
+    --bg-sidebar-hover: rgba(96, 165, 250, 0.12);
+    --bg-header: rgba(11, 18, 32, 0.94);
+    --border-color: rgba(148, 179, 219, 0.16);
+    --border-subtle: rgba(96, 165, 250, 0.36);
+
+    --text-primary: #F4F8FF;
+    --text-secondary: #D3DFEE;
+    --text-muted: #96AAC4;
+
+    --primary: #2563EB;
+    --primary-hover: #3B82F6;
+
+    --emblem-start: #93C5FD;
+    --emblem-mid: #60A5FA;
+    --emblem-end: #2563EB;
+    --emblem-node: #F5C76B;
+
+    --popover-bg: linear-gradient(165deg, #13203A 0%, #0B1220 100%);
+    --popover-border: rgba(96, 165, 250, 0.42);
+    --popover-shadow: 0 28px 60px -12px rgba(2, 6, 17, 0.92), 0 0 28px -8px rgba(96, 165, 250, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+    --popover-subtle: #0E1729;
+    --popover-hover: rgba(96, 165, 250, 0.14);
+    --popover-selected-bg: linear-gradient(90deg, rgba(37, 99, 235, 0.32) 0%, rgba(96, 165, 250, 0.14) 100%);
+    --popover-selected-text: #93C5FD;
+    --popover-accent: #60A5FA;
+    --popover-accent-solid: #2563EB;
+    --popover-accent-contrast: #FFFFFF;
+    --ctrl-bg: #09101D;
+    --ctrl-hover-border: rgba(96, 165, 250, 0.58);
+
+    --card-shadow: 0 4px 18px -6px rgba(2, 6, 17, 0.78), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+    --card-shadow-hover: 0 14px 32px -8px rgba(2, 6, 17, 0.88), 0 0 0 1px rgba(96, 165, 250, 0.42), 0 0 24px -8px rgba(96, 165, 250, 0.28);
+}
+
+html[data-theme="gamification"] body {
+    background-color: #0B1220;
+    background-image:
+        radial-gradient(660px circle at 18% 0%, rgba(37, 99, 235, 0.14), transparent 56%),
+        radial-gradient(520px circle at 92% 6%, rgba(245, 199, 107, 0.08), transparent 50%);
+    background-attachment: fixed;
+}
+
+html[data-theme="gamification"] ::selection {
+    background-color: rgba(96, 165, 250, 0.32);
+    color: #F8FAFC;
+}
+
+/* Elevated Midnight Cards & Gamification Surface Overrides */
+@layer components {
+html[data-theme="gamification"] .crm-card,
+html[data-theme="gamification"] .card {
+    background-color: #111B2E;
+    border-color: rgba(148, 179, 219, 0.16);
+}
+
+html[data-theme="gamification"] .crm-card-hover:hover {
+    border-color: rgba(96, 165, 250, 0.45);
+}
+
+/* High-Contrast Form Controls in Gamification */
+html[data-theme="gamification"] .crm-input,
+html[data-theme="gamification"] .form-input,
+html[data-theme="gamification"] .form-select,
+html[data-theme="gamification"] .crm-select {
+    background-color: #09101D;
+    border-color: rgba(148, 179, 219, 0.28);
+    color: #F4F8FF;
+}
+html[data-theme="gamification"] .crm-input::placeholder,
+html[data-theme="gamification"] .form-input::placeholder,
+html[data-theme="gamification"] textarea::placeholder {
+    color: #8298B5;
+}
+html[data-theme="gamification"] .crm-input:hover,
+html[data-theme="gamification"] .form-input:hover,
+html[data-theme="gamification"] .form-select:hover,
+html[data-theme="gamification"] .crm-select:hover {
+    border-color: rgba(96, 165, 250, 0.52);
+}
+html[data-theme="gamification"] .crm-input:focus,
+html[data-theme="gamification"] .form-input:focus,
+html[data-theme="gamification"] .form-select:focus,
+html[data-theme="gamification"] .crm-select:focus {
+    border-color: #60A5FA;
+    box-shadow: 0 0 0 3px rgba(96, 165, 250, 0.26);
+}
+html[data-theme="gamification"] .crm-label {
+    color: #DCE7F5;
+}
+html[data-theme="gamification"] .btn-secondary {
+    background-color: #142036;
+    color: #EAF2FF;
+    border-color: rgba(148, 179, 219, 0.26);
+}
+html[data-theme="gamification"] .btn-secondary:hover {
+    background-color: #1A2945;
+    border-color: rgba(96, 165, 250, 0.52);
+    color: #FFFFFF;
+}
+html[data-theme="gamification"] .btn-purple {
+    background: linear-gradient(135deg, #F5C76B 0%, #D99B26 100%);
+    color: #0B1220;
+    font-weight: 700;
+    border: 1px solid rgba(245, 199, 107, 0.55);
+    box-shadow: 0 4px 16px -4px rgba(245, 199, 107, 0.42);
+}
+
+/* Localized Focal Cards (Score Hero, Next Achievement Progress, Milestone Highlight) */
+.gam-score-hero {
+    position: relative;
+    overflow: hidden;
+}
+html[data-theme="gamification"] .gam-score-hero {
+    background: radial-gradient(360px circle at 84% 34%, rgba(96, 165, 250, 0.20), transparent 62%),
+                linear-gradient(155deg, #15233D 0%, #0E1729 68%, #0B1220 100%) !important;
+    border: 1px solid rgba(96, 165, 250, 0.34) !important;
+    box-shadow: 0 16px 38px -12px rgba(2, 6, 17, 0.88), 0 0 36px -14px rgba(37, 99, 235, 0.42), inset 0 1px 0 rgba(96, 165, 250, 0.20) !important;
+}
+
+.gam-progress-surface {
+    position: relative;
+    overflow: hidden;
+}
+html[data-theme="gamification"] .gam-progress-surface {
+    background: radial-gradient(280px circle at 50% 0%, rgba(96, 165, 250, 0.13), transparent 64%),
+                linear-gradient(180deg, #142038 0%, #0F182B 100%) !important;
+    border: 1px solid rgba(96, 165, 250, 0.28) !important;
+    box-shadow: 0 12px 30px -10px rgba(2, 6, 17, 0.82), inset 0 1px 0 rgba(255, 255, 255, 0.06) !important;
+}
+
+html[data-theme="gamification"] .gam-hero-surface {
+    background: radial-gradient(420px circle at 85% 25%, rgba(96, 165, 250, 0.22), transparent 62%),
+                linear-gradient(145deg, #15233D 0%, #0E1729 100%) !important;
+    border: 1px solid rgba(96, 165, 250, 0.34) !important;
+    box-shadow: 0 16px 38px -12px rgba(2, 6, 17, 0.88), 0 0 32px -12px rgba(37, 99, 235, 0.38), inset 0 1px 0 rgba(96, 165, 250, 0.18) !important;
+}
+
+/* Accent Sub-Tiles inside Score Hero */
+.gam-gold-tile {
+    border: 1px solid var(--border-color);
+    background-color: var(--bg-card-subtle);
+}
+html[data-theme="gamification"] .gam-gold-tile {
+    background: linear-gradient(145deg, rgba(245, 199, 107, 0.13) 0%, rgba(17, 27, 46, 0.94) 100%);
+    border-color: rgba(245, 199, 107, 0.42);
+    box-shadow: inset 0 1px 0 rgba(245, 199, 107, 0.18);
+}
+
+.gam-emerald-tile {
+    border: 1px solid var(--border-color);
+    background-color: var(--bg-card-subtle);
+}
+html[data-theme="gamification"] .gam-emerald-tile {
+    background: linear-gradient(145deg, rgba(96, 165, 250, 0.13) 0%, rgba(17, 27, 46, 0.94) 100%);
+    border-color: rgba(96, 165, 250, 0.34);
+    box-shadow: inset 0 1px 0 rgba(96, 165, 250, 0.16);
+}
+
+/* Primary Buttons: #2563EB with White Text in Gamification */
+html[data-theme="gamification"] .btn-primary,
+html[data-theme="gamification"] .gam-cta-primary {
+    background: linear-gradient(135deg, #2563EB 0%, #1D4ED8 100%);
+    color: #FFFFFF;
+    font-weight: 700;
+    border: 1px solid rgba(96, 165, 250, 0.52);
+    box-shadow: 0 4px 18px -3px rgba(37, 99, 235, 0.58), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+html[data-theme="gamification"] .btn-primary:hover,
+html[data-theme="gamification"] .gam-cta-primary:hover {
+    background: linear-gradient(135deg, #3B82F6 0%, #2563EB 100%);
+    box-shadow: 0 8px 24px -3px rgba(37, 99, 235, 0.72);
+    color: #FFFFFF;
+}
+
+/* Progress Bars with Luminous #60A5FA Leading Endpoint Orb in Gamification */
+.gam-bar-track {
+    position: relative;
+    width: 100%;
+    height: 0.55rem;
+    border-radius: 9999px;
+    background-color: var(--bg-card-subtle);
+    border: 1px solid var(--border-color);
+    overflow: visible;
+}
+.gam-bar-fill {
+    position: relative;
+    height: 100%;
+    border-radius: 9999px;
+    background: linear-gradient(90deg, #365CF5 0%, #13B8A6 100%);
+    transition: width 0.85s cubic-bezier(0.22, 1, 0.36, 1);
+}
+html[data-theme="gamification"] .gam-bar-track {
+    background-color: #162238;
+    border-color: rgba(148, 179, 219, 0.16);
+}
+html[data-theme="gamification"] .gam-bar-fill {
+    background: linear-gradient(90deg, #2563EB 0%, #60A5FA 100%) !important;
+    box-shadow: 0 0 14px rgba(96, 165, 250, 0.52);
+}
+html[data-theme="gamification"] .gam-bar-fill::after {
+    content: '';
+    position: absolute;
+    right: -4px;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 11px;
+    height: 11px;
+    border-radius: 9999px;
+    background: radial-gradient(circle, #EFF6FF 0%, #93C5FD 50%, #60A5FA 100%);
+    box-shadow: 0 0 12px 2px rgba(96, 165, 250, 0.9);
+}
+html[data-theme="gamification"] .gam-bar-fill[data-progress-width="0%"]::after,
+html[data-theme="gamification"] .gam-bar-fill[data-progress-width="0.0%"]::after {
+    display: none;
+}
+html[data-theme="gamification"] .crm-progress-fill {
+    background: linear-gradient(90deg, #2563EB 0%, #60A5FA 100%);
+    box-shadow: 0 0 12px rgba(96, 165, 250, 0.48);
+}
+
+/* Active filter / tab pill: #365CF5 in Light/Dark, #2563EB + White Text in Gamification */
+.gam-tab-active {
+    background-color: #365CF5 !important;
+    border-color: #365CF5 !important;
+    color: #FFFFFF !important;
+    box-shadow: 0 2px 8px -2px rgba(54, 92, 245, 0.35);
+}
+html[data-theme="gamification"] .gam-tab-active {
+    background: linear-gradient(135deg, #2563EB 0%, #1D4ED8 100%) !important;
+    border-color: rgba(96, 165, 250, 0.6) !important;
+    color: #FFFFFF !important;
+    font-weight: 700 !important;
+    box-shadow: 0 0 16px -3px rgba(37, 99, 235, 0.65);
+}
+
+/* Alternate tab pill (e.g., Closer Rules): Purple in Light/Dark, #F5C76B Gold in Gamification */
+.gam-tab-active-alt {
+    background-color: #7C5CFC !important;
+    border-color: #7C5CFC !important;
+    color: #FFFFFF !important;
+    box-shadow: 0 2px 8px -2px rgba(124, 92, 252, 0.35);
+}
+html[data-theme="gamification"] .gam-tab-active-alt {
+    background: linear-gradient(135deg, #F5C76B 0%, #E0A83E 100%) !important;
+    border-color: rgba(245, 199, 107, 0.72) !important;
+    color: #0B1220 !important;
+    font-weight: 700 !important;
+    box-shadow: 0 0 16px -3px rgba(245, 199, 107, 0.55);
+}
+
+/* Role Avatars (Brand gradients in Light/Dark · Midnight Blue & Gold in Gamification) */
+html[data-theme="gamification"] .crm-avatar-admin {
+    background: linear-gradient(135deg, #2563EB 0%, #1D4ED8 100%) !important;
+    color: #FFFFFF !important;
+    box-shadow: 0 0 12px -2px rgba(96, 165, 250, 0.55);
+}
+html[data-theme="gamification"] .crm-avatar-booker {
+    background: linear-gradient(135deg, #2563EB 0%, #0EA5E9 100%) !important;
+    color: #FFFFFF !important;
+}
+html[data-theme="gamification"] .crm-avatar-closer {
+    background: linear-gradient(135deg, #F5C76B 0%, #C68B1E 100%) !important;
+    color: #0B1220 !important;
+}
+
+/* KPI Icon Tiles & Solid Action Icon Tiles */
+.gam-icon-tile-primary {
+    background-color: rgba(54, 92, 245, 0.12);
+    color: #365CF5;
+}
+html[data-theme="gamification"] .gam-icon-tile-primary {
+    background-color: rgba(96, 165, 250, 0.16) !important;
+    color: #60A5FA !important;
+    border: 1px solid rgba(96, 165, 250, 0.30);
+}
+.gam-icon-tile-secondary {
+    background-color: rgba(124, 92, 252, 0.12);
+    color: #7C5CFC;
+}
+html[data-theme="gamification"] .gam-icon-tile-secondary {
+    background-color: rgba(245, 199, 107, 0.16) !important;
+    color: #F5C76B !important;
+    border: 1px solid rgba(245, 199, 107, 0.34);
+}
+.gam-icon-tile-solid-primary {
+    background: linear-gradient(135deg, #365CF5 0%, #2748D6 100%);
+    color: #FFFFFF;
+}
+html[data-theme="gamification"] .gam-icon-tile-solid-primary {
+    background: linear-gradient(135deg, #2563EB 0%, #1D4ED8 100%) !important;
+    color: #FFFFFF !important;
+    box-shadow: 0 8px 18px -4px rgba(37, 99, 235, 0.5) !important;
+}
+.gam-icon-tile-solid-secondary {
+    background: linear-gradient(135deg, #7C5CFC 0%, #6344E8 100%);
+    color: #FFFFFF;
+}
+html[data-theme="gamification"] .gam-icon-tile-solid-secondary {
+    background: linear-gradient(135deg, #F5C76B 0%, #D49B2D 100%) !important;
+    color: #0B1220 !important;
+    box-shadow: 0 8px 18px -4px rgba(245, 199, 107, 0.45) !important;
+}
+
+/* Badges in Gamification: Preserve Semantic Green/Rose, Apply Midnight Blue (#60A5FA) & Earned Gold (#F5C76B) */
+html[data-theme="gamification"] .badge-blue,
+html[data-theme="gamification"] .badge-info {
+    background-color: rgba(96, 165, 250, 0.16) !important;
+    color: #60A5FA !important;
+    border: 1px solid rgba(96, 165, 250, 0.34);
+}
+html[data-theme="gamification"] .badge-purple,
+html[data-theme="gamification"] .badge-amber,
+html[data-theme="gamification"] .badge-warning {
+    background-color: rgba(245, 199, 107, 0.16) !important;
+    color: #F5C76B !important;
+    border: 1px solid rgba(245, 199, 107, 0.38);
+}
+html[data-theme="gamification"] .badge-teal,
+html[data-theme="gamification"] .badge-emerald,
+html[data-theme="gamification"] .badge-success {
+    background-color: rgba(16, 185, 129, 0.18) !important;
+    color: #34D399 !important;
+    border: 1px solid rgba(52, 211, 153, 0.32);
+}
+html[data-theme="gamification"] .badge-rose,
+html[data-theme="gamification"] .badge-danger {
+    background-color: rgba(244, 63, 94, 0.18) !important;
+    color: #FDA4AF !important;
+    border: 1px solid rgba(244, 63, 94, 0.34);
+}
+html[data-theme="gamification"] .badge-slate {
+    background-color: rgba(148, 179, 219, 0.14) !important;
+    color: #D3DFEE !important;
+    border: 1px solid rgba(148, 179, 219, 0.24);
+}
+
+/* Standing pill & current user row highlight (Midnight Blue #60A5FA) */
+.gam-standing-pill {
+    background-color: rgba(54, 92, 245, 0.1);
+    border: 1px solid rgba(54, 92, 245, 0.25);
+    color: #365CF5;
+}
+.dark .gam-standing-pill {
+    color: #6988FF;
+}
+html[data-theme="gamification"] .gam-standing-pill {
+    background-color: rgba(96, 165, 250, 0.14);
+    border: 1px solid rgba(96, 165, 250, 0.38);
+    color: #60A5FA;
+}
+.gam-me-row {
+    background-color: rgba(54, 92, 245, 0.06);
+}
+.dark .gam-me-row {
+    background-color: rgba(54, 92, 245, 0.14);
+}
+html[data-theme="gamification"] .gam-me-row {
+    background-color: rgba(37, 99, 235, 0.11);
+}
+
+/* Localized Emblem & Metallic Badge Treatments */
+html[data-theme="gamification"] .gam-emblem-aura {
+    filter: drop-shadow(0 0 18px rgba(96, 165, 250, 0.55)) drop-shadow(0 0 6px rgba(37, 99, 235, 0.45));
+}
+html[data-theme="gamification"] .gam-badge-art {
+    box-shadow: 0 0 18px -4px rgba(245, 199, 107, 0.58), inset 0 1px 1px rgba(255, 255, 255, 0.35);
+}
+html[data-theme="gamification"] .gam-ring-glow {
+    filter: drop-shadow(0 0 10px rgba(96, 165, 250, 0.48));
+}
+.gam-metal-pill-gold {
+    background: rgba(245, 158, 11, 0.14);
+    color: #B45309;
+    border: 1px solid rgba(245, 158, 11, 0.35);
+}
+.dark .gam-metal-pill-gold {
+    background: rgba(245, 158, 11, 0.16);
+    color: #FCD34D;
+    border-color: rgba(251, 191, 36, 0.38);
+}
+html[data-theme="gamification"] .gam-metal-pill-gold {
+    background: linear-gradient(135deg, rgba(245, 199, 107, 0.22) 0%, rgba(180, 125, 24, 0.20) 100%);
+    color: #F5C76B;
+    border: 1px solid rgba(245, 199, 107, 0.56);
+    box-shadow: 0 0 14px -4px rgba(245, 199, 107, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+}
+
+/* Score Accent Text & Gold Highlight Text */
+.gam-accent-text {
+    color: #365CF5;
+}
+.dark .gam-accent-text {
+    color: #6988FF;
+}
+html[data-theme="gamification"] .gam-accent-text {
+    color: #60A5FA;
+}
+html[data-theme="gamification"] .gam-gold-text {
+    color: #F5C76B !important;
+}
+
+/* Clean Celebrations Card in Gamification */
+html[data-theme="gamification"] .gam-celebration-card {
+    background: radial-gradient(240px circle at 15% 25%, rgba(245, 199, 107, 0.24), transparent 65%),
+                linear-gradient(135deg, #152138 0%, #0B1220 100%) !important;
+    border: 1px solid rgba(245, 199, 107, 0.62) !important;
+    box-shadow: 0 20px 45px -10px rgba(2, 6, 17, 0.88), 0 0 28px -6px rgba(245, 199, 107, 0.42) !important;
+}
+
+/* ============================================================================
+   REBUILT LEFT SIDEBAR: Shared Structure · Flat Clean in Light/Dark ·
+   Compact Midnight Pill Rows + #60A5FA Hover Glow & Accent Rail in Gamification
+   ============================================================================ */
+.sidebar-icon-tile {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.35rem;
+    height: 1.35rem;
+    border-radius: 0.5rem;
+    flex-shrink: 0;
+    transition: background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease, color 0.15s ease;
+}
+
+.sidebar-link:focus-visible {
+    outline: 2px solid #365CF5;
+    outline-offset: 2px;
+}
+
+html[data-theme="gamification"] #crm-sidebar {
+    background: linear-gradient(180deg, #09101E 0%, #070C17 100%) !important;
+    border-right: 1px solid rgba(148, 179, 219, 0.12) !important;
+}
+
+html[data-theme="gamification"] #crm-sidebar-brand-mark {
+    background: linear-gradient(135deg, #2563EB 0%, #1D4ED8 100%) !important;
+    box-shadow: 0 0 20px -2px rgba(96, 165, 250, 0.6) !important;
+}
+
+html[data-theme="gamification"] #crm-sidebar-role-tag {
+    color: #60A5FA !important;
+}
+
+html[data-theme="gamification"] .sidebar-section-label {
+    color: #7B92B0 !important;
+    letter-spacing: 0.12em;
+}
+
+html[data-theme="gamification"] .sidebar-link {
+    padding: 0.42rem 0.62rem;
+    gap: 0.65rem;
+    border-radius: 0.72rem;
+    background-color: #10192B;
+    border: 1px solid rgba(148, 179, 219, 0.10);
+    color: #B8C7DC;
+    font-size: 0.81rem;
+    font-weight: 500;
+    transition: background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease, color 0.15s ease;
+}
+
+html[data-theme="gamification"] .sidebar-link .sidebar-icon-tile {
+    width: 1.75rem;
+    height: 1.75rem;
+    border-radius: 0.52rem;
+    background-color: #16223A;
+    border: 1px solid rgba(96, 165, 250, 0.22);
+    color: #60A5FA;
+}
+
+/* Hover state: #60A5FA sky-blue tinted surface, brighter outline, localized #60A5FA glow, zero layout shift */
+html[data-theme="gamification"] .sidebar-link:hover {
+    background-color: rgba(96, 165, 250, 0.12);
+    border-color: rgba(96, 165, 250, 0.45);
+    color: #F4F8FF;
+    box-shadow: 0 0 16px -4px rgba(96, 165, 250, 0.32), inset 0 1px 0 rgba(96, 165, 250, 0.14);
+}
+
+html[data-theme="gamification"] .sidebar-link:hover .sidebar-icon-tile {
+    background-color: rgba(96, 165, 250, 0.22);
+    border-color: rgba(96, 165, 250, 0.58);
+    color: #93C5FD;
+    box-shadow: 0 0 14px -1px rgba(96, 165, 250, 0.58);
+}
+
+/* Active state: #60A5FA accent rail + #2563EB wash + stronger icon glow */
+html[data-theme="gamification"] .sidebar-link.active {
+    background: linear-gradient(90deg, rgba(37, 99, 235, 0.28) 0%, rgba(96, 165, 250, 0.08) 100%);
+    border-color: rgba(96, 165, 250, 0.58);
+    color: #FFFFFF;
+    font-weight: 700;
+    box-shadow: 0 4px 16px -6px rgba(96, 165, 250, 0.48), inset 0 1px 0 rgba(96, 165, 250, 0.22);
+}
+
+html[data-theme="gamification"] .sidebar-link.active::before {
+    content: '';
+    position: absolute;
+    left: -1px;
+    top: 20%;
+    bottom: 20%;
+    width: 3px;
+    border-radius: 9999px;
+    background: linear-gradient(180deg, #93C5FD 0%, #60A5FA 100%);
+    box-shadow: 0 0 10px rgba(96, 165, 250, 0.92);
+}
+
+html[data-theme="gamification"] .sidebar-link.active .sidebar-icon-tile {
+    background: linear-gradient(135deg, rgba(37, 99, 235, 0.48) 0%, rgba(96, 165, 250, 0.30) 100%);
+    border-color: rgba(96, 165, 250, 0.78);
+    color: #DBEAFE;
+    box-shadow: 0 0 16px rgba(96, 165, 250, 0.65);
+}
+
+html[data-theme="gamification"] .sidebar-link:focus-visible {
+    outline: 2px solid #60A5FA;
+    outline-offset: 2px;
+}
+
+/* Compact Sidebar Bottom Profile Card in Gamification */
+html[data-theme="gamification"] #crm-sidebar-footer-card {
+    background: linear-gradient(145deg, #131F36 0%, #0D1526 100%);
+    border: 1px solid rgba(96, 165, 250, 0.28);
+    box-shadow: 0 4px 14px -6px rgba(2, 6, 17, 0.82);
+}
+html[data-theme="gamification"] #crm-sidebar-footer-card:hover {
+    border-color: rgba(96, 165, 250, 0.55);
+    background: linear-gradient(145deg, #182744 0%, #101A2F 100%);
+}
+
+/* Segmented Theme Switcher Active Styling */
+.theme-pill-btn {
+    color: var(--text-muted);
+}
+.theme-pill-btn:hover {
+    color: var(--text-primary);
+}
+.theme-pill-btn[aria-pressed="true"] {
+    background-color: var(--bg-card);
+    color: var(--primary);
+    box-shadow: 0 1px 4px rgba(15, 23, 42, 0.12);
+}
+html[data-theme="gamification"] .theme-pill-btn[aria-pressed="true"] {
+    background: linear-gradient(135deg, #2563EB 0%, #1D4ED8 100%);
+    color: #FFFFFF;
+    font-weight: 700;
+    box-shadow: 0 0 14px rgba(37, 99, 235, 0.58);
+}
+html[data-theme="gamification"] .theme-pill-btn[aria-pressed="true"] svg {
+    color: #F5C76B !important;
+}
+
+/* Header Live Score Pill */
+.gam-header-score-pill {
+    background-color: var(--bg-card-subtle);
+    border: 1px solid var(--border-color);
+    color: var(--text-primary);
+}
+html[data-theme="gamification"] .gam-header-score-pill {
+    background: linear-gradient(135deg, rgba(37, 99, 235, 0.20) 0%, rgba(17, 27, 46, 0.96) 100%);
+    border-color: rgba(96, 165, 250, 0.44);
+    color: #F4F8FF;
+    box-shadow: 0 0 18px -6px rgba(96, 165, 250, 0.5);
+}
+.gam-score-dot {
+    background-color: #34D399;
+    box-shadow: 0 0 8px #34D399;
+}
+html[data-theme="gamification"] .gam-score-dot {
+    background-color: #F5C76B;
+    box-shadow: 0 0 8px #F5C76B;
+}
+.gam-sidebar-score-text {
+    color: #34D399;
+}
+html[data-theme="gamification"] .gam-sidebar-score-text {
+    color: #60A5FA;
+}
+
+/* Clean Calm Tables in Gamification */
+html[data-theme="gamification"] .crm-table thead th,
+html[data-theme="gamification"] .table thead th {
+    background-color: #142036;
+    color: #9FB3CE;
+    border-bottom-color: rgba(148, 179, 219, 0.18);
+}
+html[data-theme="gamification"] .crm-table tbody td,
+html[data-theme="gamification"] .table tbody td {
+    border-bottom-color: rgba(148, 179, 219, 0.11);
+}
+html[data-theme="gamification"] .crm-table tbody tr:hover,
+html[data-theme="gamification"] .table tbody tr:hover {
+    background-color: rgba(96, 165, 250, 0.06);
+}
+
+/* Global Harmonized Accent Remap for Legacy #365CF5 & Gold Achievements in Gamification */
+html[data-theme="gamification"] .text-\[\#365CF5\],
+html[data-theme="gamification"] .text-blue-600,
+html[data-theme="gamification"] .dark\:text-blue-400,
+html[data-theme="gamification"] .dark\:text-blue-300 {
+    color: #60A5FA !important;
+}
+html[data-theme="gamification"] .hover\:text-\[\#365CF5\]:hover,
+html[data-theme="gamification"] .group:hover .group-hover\:text-\[\#365CF5\] {
+    color: #93C5FD !important;
+}
+html[data-theme="gamification"] .bg-\[\#365CF5\] {
+    background-color: #2563EB !important;
+    color: #FFFFFF !important;
+}
+html[data-theme="gamification"] .hover\:bg-\[\#365CF5\]:hover {
+    background-color: #2563EB !important;
+    color: #FFFFFF !important;
+}
+html[data-theme="gamification"] .bg-\[\#365CF5\]\/10,
+html[data-theme="gamification"] .bg-\[\#365CF5\]\/12,
+html[data-theme="gamification"] .bg-\[\#365CF5\]\/15,
+html[data-theme="gamification"] .bg-\[\#365CF5\]\/\[0\.04\],
+html[data-theme="gamification"] .bg-\[\#365CF5\]\/\[0\.05\],
+html[data-theme="gamification"] .bg-\[\#365CF5\]\/\[0\.06\],
+html[data-theme="gamification"] .dark\:bg-\[\#365CF5\]\/10,
+html[data-theme="gamification"] .dark\:bg-\[\#365CF5\]\/15,
+html[data-theme="gamification"] .dark\:bg-blue-950\/30,
+html[data-theme="gamification"] .dark\:bg-blue-950\/40 {
+    background-color: rgba(37, 99, 235, 0.16) !important;
+}
+html[data-theme="gamification"] .border-\[\#365CF5\],
+html[data-theme="gamification"] .border-\[\#365CF5\]\/25,
+html[data-theme="gamification"] .border-\[\#365CF5\]\/30,
+html[data-theme="gamification"] .border-\[\#365CF5\]\/35,
+html[data-theme="gamification"] .border-\[\#365CF5\]\/40,
+html[data-theme="gamification"] .border-\[\#365CF5\]\/50,
+html[data-theme="gamification"] .hover\:border-\[\#365CF5\]:hover,
+html[data-theme="gamification"] .hover\:border-\[\#365CF5\]\/50:hover,
+html[data-theme="gamification"] .hover\:border-\[\#365CF5\]\/40:hover,
+html[data-theme="gamification"] .dark\:border-blue-800\/60,
+html[data-theme="gamification"] .dark\:border-blue-800\/70 {
+    border-color: rgba(96, 165, 250, 0.45) !important;
+}
+html[data-theme="gamification"] .text-amber-500,
+html[data-theme="gamification"] .text-amber-400,
+html[data-theme="gamification"] .dark\:text-amber-300,
+html[data-theme="gamification"] .dark\:text-amber-400,
+html[data-theme="gamification"] .text-purple-500,
+html[data-theme="gamification"] .text-purple-600,
+html[data-theme="gamification"] .dark\:text-purple-400,
+html[data-theme="gamification"] .text-\[\#7C5CFC\] {
+    color: #F5C76B !important;
+}
+html[data-theme="gamification"] .bg-purple-500\/12,
+html[data-theme="gamification"] .bg-\[\#7C5CFC\]\/12 {
+    background-color: rgba(245, 199, 107, 0.16) !important;
+}
+html[data-theme="gamification"] .text-sky-500 {
+    color: #60A5FA !important;
+}
+html[data-theme="gamification"] .bg-sky-500\/12 {
+    background-color: rgba(96, 165, 250, 0.16) !important;
+}
+html[data-theme="gamification"] .gam-spotlight-dark {
+    background: radial-gradient(280px circle at 88% 18%, rgba(96, 165, 250, 0.22), transparent 64%),
+                linear-gradient(145deg, #15233D 0%, #0E1729 100%) !important;
+    border: 1px solid rgba(96, 165, 250, 0.34) !important;
+}
+
+/* Activity Calendar Day Intensity Tiles */
+.cal-day-0 { background-color: var(--bg-card-subtle); }
+.cal-day-1 { background-color: rgba(54, 92, 245, 0.16); border-color: rgba(54, 92, 245, 0.3); }
+.cal-day-2 { background-color: rgba(19, 184, 166, 0.24); border-color: rgba(19, 184, 166, 0.42); }
+.cal-day-3 { background-color: rgba(124, 92, 252, 0.30); border-color: rgba(124, 92, 252, 0.50); }
+.cal-day-4 { background-color: rgba(245, 158, 11, 0.32); border-color: rgba(245, 158, 11, 0.58); }
+html[data-theme="gamification"] .cal-day-0 { background-color: #131E33; border-color: rgba(148, 179, 219, 0.12); }
+html[data-theme="gamification"] .cal-day-1 { background-color: rgba(37, 99, 235, 0.18); border-color: rgba(96, 165, 250, 0.32); }
+html[data-theme="gamification"] .cal-day-2 { background-color: rgba(37, 99, 235, 0.30); border-color: rgba(96, 165, 250, 0.48); }
+html[data-theme="gamification"] .cal-day-3 { background-color: rgba(96, 165, 250, 0.34); border-color: rgba(96, 165, 250, 0.62); }
+html[data-theme="gamification"] .cal-day-4 {
+    background: linear-gradient(135deg, rgba(245, 199, 107, 0.34), rgba(37, 99, 235, 0.34));
+    border-color: rgba(245, 199, 107, 0.72);
+    box-shadow: 0 0 10px rgba(245, 199, 107, 0.30);
+}
+
+/* Segmented Progress Ring Ticks */
+.seg-tick-inactive {
+    stroke: rgba(148, 163, 184, 0.24);
+}
+.dark .seg-tick-inactive {
+    stroke: rgba(148, 163, 184, 0.16);
+}
+html[data-theme="gamification"] .seg-tick-inactive {
+    stroke: rgba(148, 179, 219, 0.16);
+}
+.seg-tick-active {
+    stroke: #365CF5;
+    transition: opacity 0.25s ease, stroke 0.25s ease;
+}
+html[data-theme="gamification"] .seg-tick-active {
+    stroke: #60A5FA;
+    filter: drop-shadow(0 0 3px rgba(96, 165, 250, 0.78));
+}
+html[data-theme="gamification"] .seg-tick-active-gold {
+    stroke: #F5C76B;
+    filter: drop-shadow(0 0 3px rgba(245, 199, 107, 0.78));
+}
+}
+
+@layer base {
+    html, body {
+        max-width: 100%;
+        overflow-x: clip;
+        -webkit-text-size-adjust: 100%;
+        -webkit-tap-highlight-color: transparent;
+    }
+
+    body {
+        background-color: var(--bg-page);
+        color: var(--text-primary);
+        font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+        transition: background-color 0.2s ease, color 0.2s ease;
+    }
+
+    h1, h2, h3, h4, .font-display {
+        font-family: 'Plus Jakarta Sans', 'Inter', sans-serif;
+    }
+}
+
+/* Custom sleek scrollbars */
+::-webkit-scrollbar {
+    width: 7px;
+    height: 7px;
+}
+::-webkit-scrollbar-track {
+    background: transparent;
+}
+::-webkit-scrollbar-thumb {
+    background: rgba(148, 163, 184, 0.35);
+    border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+    background: rgba(148, 163, 184, 0.6);
+}
+
+@layer components {
+/* Surface Cards */
+.crm-card, .card {
+    background-color: var(--bg-card);
+    border: 1px solid var(--border-color);
+    box-shadow: var(--card-shadow);
+    border-radius: 1rem;
+    transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.2s ease, border-color 0.2s ease, background-color 0.2s ease;
+}
+
+.crm-card-hover:hover {
+    transform: translateY(-2px);
+    box-shadow: var(--card-shadow-hover);
+    border-color: rgba(54, 92, 245, 0.3);
+}
+
+.crm-subtle {
+    background-color: var(--bg-card-subtle);
+}
+
+.crm-border {
+    border-color: var(--border-color);
+}
+
+/* Form Controls */
+.crm-input, .form-input, .form-select, .crm-select {
+    width: 100%;
+    background-color: var(--bg-card);
+    border: 1px solid var(--border-color);
+    color: var(--text-primary);
+    border-radius: 0.65rem;
+    padding: 0.6rem 0.875rem;
+    font-size: 0.875rem;
+    line-height: 1.35;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
+}
+
+.crm-input::placeholder, .form-input::placeholder {
+    color: var(--text-muted);
+}
+
+.crm-input:focus, .form-input:focus, .form-select:focus, .crm-select:focus {
+    border-color: var(--primary);
+    outline: none;
+    box-shadow: 0 0 0 3px rgba(54, 92, 245, 0.18);
+}
+
+.crm-label {
+    display: block;
+    font-size: 0.75rem;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    color: var(--text-secondary);
+    margin-bottom: 0.4rem;
+}
+
+/* Buttons */
+.btn, .btn-primary, .btn-secondary, .btn-danger, .btn-success, .btn-purple {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.45rem;
+    font-weight: 600;
+    font-size: 0.85rem;
+    padding: 0.575rem 1.05rem;
+    border-radius: 0.65rem;
+    cursor: pointer;
+    transition: all 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+    white-space: nowrap;
+}
+
+.btn-primary {
+    background: linear-gradient(135deg, #365CF5 0%, #2B4CE0 100%);
+    color: #FFFFFF;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    box-shadow: 0 2px 8px -2px rgba(54, 92, 245, 0.45);
+}
+.btn-primary:hover {
+    background: linear-gradient(135deg, #2B4CE0 0%, #1E3AC4 100%);
+    transform: translateY(-1px);
+    box-shadow: 0 6px 14px -3px rgba(54, 92, 245, 0.5);
+}
+
+.btn-purple {
+    background: linear-gradient(135deg, #7C5CFC 0%, #6344E8 100%);
+    color: #FFFFFF;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    box-shadow: 0 2px 8px -2px rgba(124, 92, 252, 0.45);
+}
+.btn-purple:hover {
+    filter: brightness(1.06);
+    transform: translateY(-1px);
+}
+
+.btn-success {
+    background: linear-gradient(135deg, #13B8A6 0%, #0D9488 100%);
+    color: #FFFFFF;
+    box-shadow: 0 2px 8px -2px rgba(19, 184, 166, 0.45);
+}
+.btn-success:hover {
+    filter: brightness(1.06);
+    transform: translateY(-1px);
+}
+
+.btn-danger {
+    background: linear-gradient(135deg, #F43F5E 0%, #E11D48 100%);
+    color: #FFFFFF;
+    box-shadow: 0 2px 8px -2px rgba(244, 63, 94, 0.4);
+}
+.btn-danger:hover {
+    filter: brightness(1.06);
+    transform: translateY(-1px);
+}
+
+.btn-secondary {
+    background-color: var(--bg-card);
+    color: var(--text-primary);
+    border: 1px solid var(--border-color);
+}
+.btn-secondary:hover {
+    background-color: var(--bg-card-subtle);
+    border-color: var(--border-subtle);
+}
+
+/* Badges */
+.crm-badge, .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    padding: 0.2rem 0.65rem;
+    font-size: 0.72rem;
+    font-weight: 600;
+    border-radius: 9999px;
+    line-height: 1.3;
+    white-space: nowrap;
+}
+.badge-blue, .badge-info { background-color: rgba(54, 92, 245, 0.12); color: #365CF5; }
+.dark .badge-blue, .dark .badge-info { background-color: rgba(78, 114, 255, 0.2); color: #93B0FF; }
+
+.badge-purple { background-color: rgba(124, 92, 252, 0.12); color: #7C5CFC; }
+.dark .badge-purple { background-color: rgba(124, 92, 252, 0.22); color: #C4B5FD; }
+
+.badge-teal, .badge-emerald, .badge-success { background-color: rgba(19, 184, 166, 0.12); color: #0F766E; }
+.dark .badge-teal, .dark .badge-emerald, .dark .badge-success { background-color: rgba(19, 184, 166, 0.2); color: #5EEAD4; }
+
+.badge-amber, .badge-warning { background-color: rgba(245, 158, 11, 0.14); color: #B45309; }
+.dark .badge-amber, .dark .badge-warning { background-color: rgba(245, 158, 11, 0.2); color: #FCD34D; }
+
+.badge-rose, .badge-danger { background-color: rgba(244, 63, 94, 0.12); color: #BE123C; }
+.dark .badge-rose, .dark .badge-danger { background-color: rgba(244, 63, 94, 0.22); color: #FDA4AF; }
+
+.badge-slate { background-color: rgba(100, 116, 139, 0.12); color: #475569; }
+.dark .badge-slate { background-color: rgba(148, 163, 184, 0.18); color: #CBD5E1; }
+
+/* Tables */
+.crm-table, .table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.875rem;
+}
+.crm-table thead th, .table thead th {
+    padding: 0.85rem 1.25rem;
+    text-align: left;
+    font-size: 0.7rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--text-muted);
+    background-color: var(--bg-card-subtle);
+    border-bottom: 1px solid var(--border-color);
+    white-space: nowrap;
+}
+.crm-table tbody td, .table tbody td {
+    padding: 0.9rem 1.25rem;
+    border-bottom: 1px solid var(--border-color);
+    vertical-align: middle;
+}
+.crm-table tbody tr:last-child td, .table tbody tr:last-child td {
+    border-bottom: none;
+}
+.crm-table tbody tr:hover, .table tbody tr:hover {
+    background-color: rgba(54, 92, 245, 0.03);
+}
+.dark .crm-table tbody tr:hover, .dark .table tbody tr:hover {
+    background-color: rgba(78, 114, 255, 0.06);
+}
+
+/* Progress Bars */
+.crm-progress-track {
+    width: 100%;
+    height: 0.55rem;
+    border-radius: 9999px;
+    background-color: var(--bg-card-subtle);
+    border: 1px solid var(--border-color);
+    overflow: hidden;
+}
+.crm-progress-fill {
+    height: 100%;
+    border-radius: 9999px;
+    transition: width 0.9s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Sidebar Nav Links */
+.sidebar-link {
+    display: flex;
+    align-items: center;
+    gap: 0.7rem;
+    padding: 0.58rem 0.85rem;
+    border-radius: 0.65rem;
+    font-size: 0.84rem;
+    font-weight: 500;
+    color: #94A3B8;
+    transition: all 0.16s ease;
+    position: relative;
+}
+.sidebar-link:hover {
+    color: #FFFFFF;
+    background-color: rgba(255, 255, 255, 0.07);
+}
+.sidebar-link.active {
+    color: #FFFFFF;
+    background: linear-gradient(135deg, rgba(54, 92, 245, 0.92) 0%, rgba(124, 92, 252, 0.85) 100%);
+    box-shadow: 0 4px 14px -4px rgba(54, 92, 245, 0.65);
+    font-weight: 600;
+}
+}
+
+/* Subtle Animations */
+@keyframes fadeInUp {
+    from {
+        opacity: 0;
+        transform: translateY(10px);
+    }
+    to {
+        opacity: 1;
+        transform: none;
+    }
+}
+
+@keyframes trophyPop {
+    0% { opacity: 0; transform: scale(0.85) translateY(12px); }
+    70% { opacity: 1; transform: scale(1.03) translateY(-2px); }
+    100% { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+.animate-fade-up {
+    animation: fadeInUp 0.35s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-trophy {
+    animation: trophyPop 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Slack-like Bottom-Right Toast Slide Animations & Bell Ring */
+@keyframes crmToastSlideIn {
+    0% {
+        opacity: 0;
+        transform: translateX(115%) scale(0.96);
+    }
+    100% {
+        opacity: 1;
+        transform: translateX(0) scale(1);
+    }
+}
+
+@keyframes crmToastSlideOut {
+    0% {
+        opacity: 1;
+        transform: translateX(0) scale(1);
+    }
+    100% {
+        opacity: 0;
+        transform: translateX(115%) scale(0.96);
+    }
+}
+
+@keyframes crmBellRing {
+    0%, 100% { transform: rotate(0deg); }
+    20% { transform: rotate(14deg); }
+    40% { transform: rotate(-12deg); }
+    60% { transform: rotate(8deg); }
+    80% { transform: rotate(-5deg); }
+}
+
+.crm-toast-enter {
+    animation: crmToastSlideIn 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.crm-toast-exit {
+    animation: crmToastSlideOut 0.25s ease-in forwards;
+}
+
+.crm-bell-ring i,
+.crm-bell-ring svg {
+    animation: crmBellRing 0.65s ease-in-out;
+}
+
+/* ApexCharts Theme Fixes */
+.apexcharts-tooltip {
+    background: var(--bg-card) !important;
+    border: 1px solid var(--border-color) !important;
+    color: var(--text-primary) !important;
+    box-shadow: var(--card-shadow-hover) !important;
+    border-radius: 0.75rem !important;
+}
+.apexcharts-tooltip-title {
+    background: var(--bg-card-subtle) !important;
+    border-bottom: 1px solid var(--border-color) !important;
+    color: var(--text-primary) !important;
+}
+
+/* ============================================================================
+   UNIFIED PREMIUM DROPDOWNS, DATE/TIME PICKERS, FILTER BARS & PANELS
+   ============================================================================ */
+@layer components {
+.crm-native-control-hidden {
+    position: absolute !important;
+    opacity: 0 !important;
+    pointer-events: none !important;
+    width: 100% !important;
+    height: 1px !important;
+    bottom: 0 !important;
+    left: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    overflow: hidden !important;
+}
+
+.crm-cselect-wrap {
+    position: relative;
+    min-width: 0;
+}
+.crm-cselect-full {
+    display: flex;
+    width: 100%;
+}
+.crm-cselect-auto {
+    display: inline-flex;
+    width: auto;
+    max-width: 100%;
+    vertical-align: middle;
+}
+
+.crm-cselect-trigger {
+    display: inline-flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    width: 100%;
+    max-width: 100%;
+    border-radius: 0.7rem;
+    font-weight: 500;
+    line-height: 1.3;
+    text-align: left;
+    cursor: pointer;
+    transition: border-color 0.16s ease, box-shadow 0.16s ease, background-color 0.16s ease, color 0.16s ease;
+}
+
+.crm-cselect-trigger:not(.crm-cselect-status-pill) {
+    background-color: var(--ctrl-bg);
+    border: 1px solid var(--border-color);
+    color: var(--text-primary);
+}
+
+.crm-cselect-trigger:not(.crm-cselect-status-pill):hover:not(:disabled) {
+    border-color: var(--ctrl-hover-border);
+}
+
+.crm-cselect-trigger:focus-visible,
+.crm-cselect-wrap.is-open .crm-cselect-trigger {
+    outline: none;
+    border-color: var(--popover-accent) !important;
+    box-shadow: 0 0 0 3px rgba(54, 92, 245, 0.16);
+}
+html[data-theme="gamification"] .crm-cselect-trigger:focus-visible,
+html[data-theme="gamification"] .crm-cselect-wrap.is-open .crm-cselect-trigger {
+    border-color: #60A5FA !important;
+    box-shadow: 0 0 0 3px rgba(96, 165, 250, 0.25), 0 0 20px -6px rgba(96, 165, 250, 0.45);
+}
+
+.crm-cselect-trigger.crm-ctrl-xs { min-height: 2rem; padding: 0.3rem 0.65rem; font-size: 0.75rem; border-radius: 0.6rem; }
+.crm-cselect-trigger.crm-ctrl-sm { min-height: 2.25rem; padding: 0.42rem 0.75rem; font-size: 0.75rem; }
+.crm-cselect-trigger.crm-ctrl-md { min-height: 2.4rem; padding: 0.48rem 0.8rem; font-size: 0.75rem; }
+.crm-cselect-trigger.crm-ctrl-lg { min-height: 2.65rem; padding: 0.56rem 0.875rem; font-size: 0.875rem; }
+
+.crm-cselect-auto .crm-cselect-trigger {
+    min-width: 7.75rem;
+}
+.crm-cselect-auto.crm-picker-date .crm-picker-trigger {
+    min-width: 9rem;
+}
+.crm-cselect-auto.crm-picker-time .crm-picker-trigger {
+    min-width: 6.85rem;
+}
+.crm-cselect-auto.crm-picker-datetime-local .crm-picker-trigger {
+    min-width: 12.25rem;
+}
+
+.crm-cselect-trigger.crm-cselect-placeholder:not(.crm-cselect-status-pill) .crm-cselect-value {
+    color: var(--text-muted);
+    font-weight: 400;
+}
+
+.crm-cselect-trigger.crm-ctrl-disabled {
+    opacity: 0.65;
+    cursor: not-allowed;
+}
+
+.crm-cselect-trigger.crm-ctrl-invalid {
+    border-color: #F43F5E !important;
+    box-shadow: 0 0 0 3px rgba(244, 63, 94, 0.22) !important;
+}
+
+.crm-cselect-value {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.crm-cselect-dot {
+    width: 0.5rem;
+    height: 0.5rem;
+    border-radius: 9999px;
+    flex-shrink: 0;
+}
+.crm-cselect-dot.hidden,
+.crm-picker-clear.hidden {
+    display: none !important;
+}
+
+.crm-cselect-chevron {
+    flex-shrink: 0;
+    color: var(--text-muted);
+    display: inline-flex;
+    align-items: center;
+    transition: transform 0.18s ease, color 0.16s ease;
+}
+.crm-cselect-wrap.is-open .crm-cselect-chevron {
+    transform: rotate(180deg);
+    color: var(--popover-accent);
+}
+.crm-cselect-status-pill .crm-cselect-chevron {
+    color: currentColor;
+    opacity: 0.8;
+}
+
+.crm-picker-trigger-icons {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    flex-shrink: 0;
+}
+.crm-picker-icon {
+    color: var(--text-muted);
+    display: inline-flex;
+    align-items: center;
+    transition: color 0.16s ease;
+}
+.crm-cselect-wrap.is-open .crm-picker-icon,
+.crm-picker-trigger:hover:not(:disabled) .crm-picker-icon {
+    color: var(--popover-accent);
+}
+.crm-picker-clear {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.15rem;
+    height: 1.15rem;
+    border-radius: 9999px;
+    color: var(--text-muted);
+    background-color: var(--bg-card-subtle);
+    transition: background-color 0.14s ease, color 0.14s ease;
+}
+.crm-picker-clear:hover {
+    background-color: rgba(244, 63, 94, 0.16);
+    color: #F43F5E;
+}
+
+/* Floating Portal Popover Panel */
+.crm-popover-panel {
+    position: fixed;
+    z-index: 9999;
+    flex-direction: column;
+    border-radius: 0.95rem;
+    border: 1px solid var(--popover-border);
+    background: var(--popover-bg);
+    box-shadow: var(--popover-shadow);
+    color: var(--text-primary);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    overflow: hidden;
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+    transition: opacity 0.15s ease, transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.crm-popover-panel.is-visible {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+}
+
+/* Select Menu Search + Options List */
+.crm-cselect-search-wrap {
+    position: relative;
+    padding: 0.55rem 0.6rem;
+    border-bottom: 1px solid var(--border-color);
+    background-color: var(--popover-subtle);
+}
+.crm-cselect-search-icon {
+    position: absolute;
+    left: 1.15rem;
+    top: 50%;
+    transform: translateY(-50%);
+    color: var(--text-muted);
+    pointer-events: none;
+    display: inline-flex;
+}
+.crm-cselect-search-input {
+    width: 100%;
+    padding: 0.45rem 0.7rem 0.45rem 2rem;
+    font-size: 0.78rem;
+    border-radius: 0.6rem;
+    background-color: var(--ctrl-bg);
+    border: 1px solid var(--border-color);
+    color: var(--text-primary);
+    outline: none;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.crm-cselect-search-input:focus {
+    border-color: var(--popover-accent);
+    box-shadow: 0 0 0 2px rgba(96, 165, 250, 0.22);
+}
+.crm-cselect-search-input::placeholder {
+    color: var(--text-muted);
+}
+
+.crm-cselect-options {
+    max-height: 272px;
+    overflow-y: auto;
+    padding: 0.375rem;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.crm-cselect-optgroup {
+    font-size: 0.64rem;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--text-muted);
+    padding: 0.55rem 0.65rem 0.25rem;
+}
+
+.crm-cselect-option {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.6rem;
+    padding: 0.5rem 0.7rem;
+    border-radius: 0.6rem;
+    font-size: 0.8125rem;
+    font-weight: 500;
+    color: var(--text-primary);
+    text-align: left;
+    cursor: pointer;
+    border: 1px solid transparent;
+    background: transparent;
+    transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+.crm-cselect-option.is-reset-opt {
+    color: var(--text-secondary);
+}
+.crm-cselect-option:hover:not(.is-disabled),
+.crm-cselect-option.is-focused:not(.is-disabled) {
+    background: var(--popover-hover);
+}
+.crm-cselect-option.is-selected {
+    background: var(--popover-selected-bg);
+    color: var(--popover-selected-text);
+    font-weight: 600;
+}
+html[data-theme="gamification"] .crm-cselect-option.is-selected {
+    border-color: rgba(96, 165, 250, 0.34);
+}
+.crm-cselect-option.is-disabled {
+    opacity: 0.42;
+    cursor: not-allowed;
+}
+
+.crm-cselect-opt-main {
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+    min-width: 0;
+    flex: 1;
+}
+.crm-cselect-opt-dot {
+    width: 0.5rem;
+    height: 0.5rem;
+    border-radius: 9999px;
+    flex-shrink: 0;
+}
+.crm-cselect-opt-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.crm-cselect-opt-check {
+    flex-shrink: 0;
+    color: var(--popover-accent);
+    display: inline-flex;
+    align-items: center;
+}
+.crm-cselect-empty {
+    padding: 1.25rem 0.75rem;
+    text-align: center;
+    font-size: 0.75rem;
+    color: var(--text-muted);
+}
+
+/* Custom Calendar & Time Picker Popover */
+.crm-picker-split-body {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+}
+.crm-cal-sec {
+    padding: 0.85rem;
+    flex: 1 1 258px;
+    min-width: 256px;
+}
+.crm-cal-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.4rem;
+    margin-bottom: 0.7rem;
+}
+.crm-cal-nav-btn {
+    width: 1.9rem;
+    height: 1.9rem;
+    border-radius: 0.55rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-secondary);
+    border: 1px solid var(--border-color);
+    background-color: var(--popover-subtle);
+    cursor: pointer;
+    transition: all 0.14s ease;
+}
+.crm-cal-nav-btn:hover {
+    color: var(--popover-accent);
+    border-color: var(--popover-accent);
+    background: var(--popover-hover);
+}
+.crm-cal-title-btn {
+    padding: 0.3rem 0.75rem;
+    border-radius: 0.6rem;
+    font-size: 0.82rem;
+    font-weight: 700;
+    color: var(--text-primary);
+    cursor: pointer;
+    transition: background-color 0.14s ease, color 0.14s ease;
+}
+.crm-cal-title-btn:hover {
+    background: var(--popover-hover);
+    color: var(--popover-accent);
+}
+.crm-cal-weekdays {
+    display: grid;
+    grid-template-columns: repeat(7, 1fr);
+    gap: 2px;
+    margin-bottom: 0.35rem;
+    text-align: center;
+    font-size: 0.65rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--text-muted);
+}
+.crm-cal-days-grid {
+    display: grid;
+    grid-template-columns: repeat(7, 1fr);
+    gap: 3px;
+}
+.crm-cal-day {
+    height: 2.05rem;
+    width: 100%;
+    border-radius: 0.55rem;
+    font-size: 0.78rem;
+    font-weight: 500;
+    color: var(--text-primary);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid transparent;
+    cursor: pointer;
+    transition: all 0.12s ease;
+}
+.crm-cal-day.is-outside {
+    color: var(--text-muted);
+    opacity: 0.55;
+}
+.crm-cal-day:hover:not(:disabled):not(.is-selected) {
+    background: var(--popover-hover);
+}
+.crm-cal-day.is-today:not(.is-selected) {
+    border-color: var(--popover-accent);
+    color: var(--popover-accent);
+    font-weight: 700;
+}
+.crm-cal-day.is-selected {
+    background: var(--popover-accent-solid);
+    color: var(--popover-accent-contrast);
+    font-weight: 700;
+    box-shadow: 0 4px 12px -2px rgba(37, 99, 235, 0.45);
+    opacity: 1;
+}
+.crm-cal-day:disabled {
+    opacity: 0.25;
+    cursor: not-allowed;
+}
+
+.crm-cal-months-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 0.45rem;
+    padding: 0.35rem 0;
+}
+.crm-cal-month-btn {
+    padding: 0.55rem 0.4rem;
+    border-radius: 0.6rem;
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: var(--text-primary);
+    border: 1px solid var(--border-color);
+    background-color: var(--popover-subtle);
+    cursor: pointer;
+    transition: all 0.14s ease;
+}
+.crm-cal-month-btn:hover {
+    border-color: var(--popover-accent);
+    background: var(--popover-hover);
+}
+.crm-cal-month-btn.is-selected {
+    background: var(--popover-accent-solid);
+    border-color: transparent;
+    color: var(--popover-accent-contrast);
+}
+
+/* Time Picker Section */
+.crm-time-sec {
+    padding: 0.85rem;
+    flex: 1 1 218px;
+    min-width: 215px;
+    display: flex;
+    flex-direction: column;
+    gap: 0.6rem;
+}
+.crm-picker-split-body .crm-time-sec {
+    border-left: 1px solid var(--border-color);
+}
+@media (max-width: 520px) {
+    .crm-picker-split-body .crm-time-sec {
+        border-left: none;
+        border-top: 1px solid var(--border-color);
+    }
+}
+.crm-time-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+}
+.crm-time-readout {
+    font-family: 'Plus Jakarta Sans', 'Inter', sans-serif;
+    font-size: 0.92rem;
+    font-weight: 800;
+    color: var(--popover-accent);
+}
+.crm-time-ampm {
+    display: inline-flex;
+    padding: 2px;
+    border-radius: 0.55rem;
+    border: 1px solid var(--border-color);
+    background-color: var(--popover-subtle);
+}
+.crm-time-ampm-btn {
+    padding: 0.2rem 0.52rem;
+    border-radius: 0.42rem;
+    font-size: 0.68rem;
+    font-weight: 700;
+    color: var(--text-muted);
+    cursor: pointer;
+    transition: all 0.12s ease;
+}
+.crm-time-ampm-btn.is-active {
+    background: var(--popover-accent-solid);
+    color: var(--popover-accent-contrast);
+}
+.crm-time-presets {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.3rem;
+}
+.crm-time-preset-btn {
+    padding: 0.22rem 0.5rem;
+    border-radius: 9999px;
+    font-size: 0.68rem;
+    font-weight: 600;
+    border: 1px solid var(--border-color);
+    background-color: var(--popover-subtle);
+    color: var(--text-secondary);
+    cursor: pointer;
+    transition: all 0.12s ease;
+}
+.crm-time-preset-btn:hover {
+    border-color: var(--popover-accent);
+    color: var(--popover-accent);
+}
+.crm-time-preset-btn.is-active {
+    background: var(--popover-selected-bg);
+    border-color: var(--popover-accent);
+    color: var(--popover-selected-text);
+}
+.crm-time-columns {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.5rem;
+}
+.crm-time-col {
+    height: 152px;
+    overflow-y: auto;
+    border: 1px solid var(--border-color);
+    background-color: var(--popover-subtle);
+    border-radius: 0.7rem;
+    padding: 0.25rem;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+.crm-time-col-head {
+    position: sticky;
+    top: 0;
+    padding: 0.2rem 0.25rem;
+    font-size: 0.62rem;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--text-muted);
+    background-color: var(--popover-subtle);
+    text-align: center;
+    z-index: 1;
+}
+.crm-time-cell {
+    padding: 0.32rem 0.4rem;
+    border-radius: 0.48rem;
+    font-size: 0.76rem;
+    font-weight: 600;
+    color: var(--text-secondary);
+    text-align: center;
+    cursor: pointer;
+    transition: all 0.12s ease;
+}
+.crm-time-cell:hover:not(.is-selected) {
+    background: var(--popover-hover);
+    color: var(--text-primary);
+}
+.crm-time-cell.is-selected {
+    background: var(--popover-accent-solid);
+    color: var(--popover-accent-contrast);
+}
+
+.crm-picker-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 0.55rem 0.85rem;
+    border-top: 1px solid var(--border-color);
+    background-color: var(--popover-subtle);
+}
+.crm-picker-foot-link {
+    font-size: 0.72rem;
+    font-weight: 700;
+    color: var(--popover-accent);
+    padding: 0.25rem 0.5rem;
+    border-radius: 0.45rem;
+    cursor: pointer;
+    transition: background-color 0.12s ease;
+}
+.crm-picker-foot-link:hover {
+    background: var(--popover-hover);
+}
+.crm-picker-foot-link.is-danger {
+    color: #F43F5E;
+}
+.crm-picker-foot-link.is-danger:hover {
+    background: rgba(244, 63, 94, 0.14);
+}
+.crm-picker-done-btn {
+    padding: 0.32rem 0.85rem;
+    border-radius: 0.55rem;
+    font-size: 0.72rem;
+    font-weight: 700;
+    background: var(--popover-accent-solid);
+    color: var(--popover-accent-contrast);
+    cursor: pointer;
+    box-shadow: 0 4px 12px -2px rgba(37, 99, 235, 0.4);
+    transition: filter 0.14s ease, transform 0.14s ease;
+}
+.crm-picker-done-btn:hover {
+    filter: brightness(1.08);
+}
+
+/* Filter Toolbars, Tabs, Checkboxes, File Upload Inputs & Panels */
+.crm-filter-panel {
+    background-color: var(--bg-card);
+    border: 1px solid var(--border-color);
+    box-shadow: var(--card-shadow);
+    border-radius: 1rem;
+}
+html[data-theme="gamification"] .crm-filter-panel {
+    background: linear-gradient(145deg, rgba(20, 32, 56, 0.92) 0%, rgba(15, 24, 43, 0.98) 100%);
+    border-color: rgba(96, 165, 250, 0.24);
+    box-shadow: 0 10px 28px -12px rgba(2, 6, 17, 0.85), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+.gam-tab-idle:hover {
+    border-color: rgba(54, 92, 245, 0.42);
+    color: var(--text-primary);
+}
+html[data-theme="gamification"] .gam-tab-idle:hover {
+    border-color: rgba(96, 165, 250, 0.5) !important;
+    background-color: rgba(96, 165, 250, 0.10) !important;
+    color: #F4F8FF !important;
+}
+
+input[type="checkbox"],
+input[type="radio"] {
+    accent-color: var(--primary);
+    cursor: pointer;
+}
+
+input[type="file"].crm-input::file-selector-button {
+    margin-right: 0.75rem;
+    padding: 0.35rem 0.75rem;
+    border-radius: 0.5rem;
+    border: 1px solid var(--border-color);
+    background-color: var(--bg-card-subtle);
+    color: var(--text-primary);
+    font-size: 0.72rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+input[type="file"].crm-input::file-selector-button:hover {
+    border-color: var(--popover-accent);
+    background-color: var(--popover-hover);
+}
+
+html[data-theme="gamification"] [data-crm-modal] > div,
+html[data-theme="gamification"] #lead-detail-drawer {
+    background: linear-gradient(180deg, #13203A 0%, #0D1627 100%) !important;
+    border-color: rgba(96, 165, 250, 0.32) !important;
+    box-shadow: 0 28px 64px -16px rgba(2, 6, 17, 0.94), 0 0 32px -12px rgba(96, 165, 250, 0.28) !important;
+}
+
+/* Mobile & Tablet Responsive Component Polish */
+.crm-emblem-responsive {
+    flex-shrink: 0;
+}
+
+@media (max-width: 639px) {
+    .crm-table thead th, .table thead th {
+        padding: 0.65rem 0.75rem;
+    }
+    .crm-table tbody td, .table tbody td {
+        padding: 0.72rem 0.75rem;
+    }
+    .crm-cselect-auto .crm-cselect-trigger,
+    .crm-cselect-auto.crm-picker-date .crm-picker-trigger,
+    .crm-cselect-auto.crm-picker-time .crm-picker-trigger,
+    .crm-cselect-auto.crm-picker-datetime-local .crm-picker-trigger {
+        min-width: 0;
+    }
+    .crm-filter-panel .crm-cselect-auto {
+        flex: 1 1 calc(50% - 0.5rem);
+        min-width: 8.5rem;
+    }
+    .crm-popover-panel {
+        max-height: 75dvh;
+    }
+    .crm-badge, .badge {
+        white-space: normal;
+        max-width: 100%;
+    }
+}
+
+@media (max-width: 520px) {
+    .crm-cal-sec,
+    .crm-time-sec {
+        min-width: 0;
+        width: 100%;
+        padding: 0.72rem;
+    }
+    .crm-cal-day {
+        height: 1.95rem;
+        font-size: 0.75rem;
+    }
+    .crm-emblem-responsive {
+        transform: scale(0.8);
+        transform-origin: top right;
+        margin-left: -0.75rem;
+        margin-bottom: -0.75rem;
+    }
+    .btn, .btn-primary, .btn-secondary, .btn-danger, .btn-success, .btn-purple {
+        white-space: normal;
+        text-align: center;
+    }
+}
+
+/* Compact Role Tag Pills (Light, Dark & Gamification Modes) */
+.crm-role-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.125rem 0.45rem;
+    border-radius: 0.375rem;
+    border: 1px solid transparent;
+    font-family: var(--font-display, 'Plus Jakarta Sans', sans-serif);
+    font-size: 0.625rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    line-height: 1.15;
+    text-transform: uppercase;
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+.crm-role-pill--xs {
+    padding: 0.08rem 0.38rem;
+    font-size: 0.5625rem;
+}
+.crm-role-pill--admin {
+    background-color: rgba(54, 92, 245, 0.12);
+    color: #2748D6;
+    border-color: rgba(54, 92, 245, 0.25);
+}
+html.dark .crm-role-pill--admin,
+html[data-theme="gamification"] .crm-role-pill--admin,
+.crm-role-pill--admin.crm-role-pill--dark {
+    background-color: rgba(59, 130, 246, 0.24);
+    color: #BFDBFE;
+    border-color: rgba(96, 165, 250, 0.40);
+}
+.crm-role-pill--closer {
+    background-color: rgba(124, 58, 237, 0.12);
+    color: #6D28D9;
+    border-color: rgba(124, 58, 237, 0.25);
+}
+html.dark .crm-role-pill--closer,
+html[data-theme="gamification"] .crm-role-pill--closer,
+.crm-role-pill--closer.crm-role-pill--dark {
+    background-color: rgba(139, 92, 246, 0.24);
+    color: #DDD6FE;
+    border-color: rgba(167, 139, 250, 0.42);
+}
+.crm-role-pill--booker {
+    background-color: rgba(13, 148, 136, 0.12);
+    color: #0F766E;
+    border-color: rgba(13, 148, 136, 0.25);
+}
+html.dark .crm-role-pill--booker,
+html[data-theme="gamification"] .crm-role-pill--booker,
+.crm-role-pill--booker.crm-role-pill--dark {
+    background-color: rgba(20, 184, 166, 0.24);
+    color: #99F6E4;
+    border-color: rgba(45, 212, 191, 0.40);
+}
+.crm-role-pill--neutral {
+    background-color: rgba(100, 116, 139, 0.12);
+    color: #475569;
+    border-color: rgba(100, 116, 139, 0.25);
+}
+html.dark .crm-role-pill--neutral,
+html[data-theme="gamification"] .crm-role-pill--neutral,
+.crm-role-pill--neutral.crm-role-pill--dark {
+    background-color: rgba(255, 255, 255, 0.14);
+    color: #E2E8F0;
+    border-color: rgba(255, 255, 255, 0.25);
+}
+
+/* Mobile Progressive List Disclosure Button */
+.crm-load-more-wrap {
+    padding: 0.75rem 1rem;
+    display: flex;
+    justify-content: center;
+    border-top: 1px solid var(--border-color);
+}
+.crm-load-more-btn {
+    width: 100%;
+    padding: 0.55rem 1rem;
+    border-radius: 0.75rem;
+    border: 1px solid var(--border-color);
+    background-color: var(--bg-card-subtle);
+    color: var(--primary);
+    font-family: var(--font-display, 'Plus Jakarta Sans', sans-serif);
+    font-size: 0.78rem;
+    font-weight: 700;
+    cursor: pointer;
+    transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+.crm-load-more-btn:hover {
+    border-color: var(--primary);
+}
+}
+
+/* Respect Reduced Motion Accessibility */
+@media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
+    }
+}
