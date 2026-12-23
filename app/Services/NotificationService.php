@@ -5,26 +5,25 @@ namespace App\Services;
 use App\Events\CrmNotificationCreated;
 use App\Jobs\SendMobilePushNotificationJob;
 use App\Jobs\SendWebPushNotificationJob;
-use App\Models\MobilePushToken;
+use App\Models\ClientProject;
 use App\Models\CrmNotification;
+use App\Models\DailySalesReport;
 use App\Models\DealClosureRequest;
 use App\Models\FollowUp;
 use App\Models\Lead;
 use App\Models\Meeting;
 use App\Models\MeetingReminder;
+use App\Models\MobilePushToken;
 use App\Models\PushSubscription;
 use App\Models\ReschedulingRequest;
 use App\Models\TeamAnnouncement;
 use App\Models\User;
 use App\Models\UserNotificationPreference;
+use App\Models\WhatsAppConversation;
 use Illuminate\Support\Facades\Auth;
 
 class NotificationService
 {
-    /**
-     * Send an in-app notification to a user, trigger real-time event, and queue Browser Web Push
-     * while preserving 100% backward compatibility with all existing callers.
-     */
     public function sendInApp(
         User $user,
         string $title,
@@ -40,13 +39,11 @@ class NotificationService
         $resolvedSeverity = $severity ?: $this->inferSeverity($type);
         $resolvedCategory = $category ?: $this->inferCategory($type);
 
-        // Automatically capture acting user unless explicitly marked as system-generated (e.g. scheduled reminders/achievements)
         $isSystemGenerated = !empty($data['system_generated']);
         if (!$actor && !$isSystemGenerated && Auth::check()) {
             $actor = Auth::user();
         }
 
-        // Duplicate prevention: if an identical dedupe_key was already sent recently for this user, return existing record
         if (!empty($dedupeKey)) {
             $existing = CrmNotification::where('user_id', $user->id)
                 ->where('dedupe_key', $dedupeKey)
@@ -73,14 +70,12 @@ class NotificationService
             'data' => $data,
         ]);
 
-        // Broadcast Laravel event (fail-safe non-blocking)
         try {
             event(new CrmNotificationCreated($notification));
         } catch (\Throwable $e) {
-            // Never disrupt core CRM transaction if broadcast driver is unavailable
+            // Non-blocking
         }
 
-        // Dispatch queued Web Push & Mobile Push delivery ONLY when recipient has push enabled, category allowed, and active device registrations
         try {
             $isForceTest = !empty($data['force_test']);
             $isSelfAction = $notification->isSelfAction();
@@ -110,14 +105,10 @@ class NotificationService
         return $notification;
     }
 
-    /**
-     * Schedule 24-hour and 30-minute meeting reminders
-     */
     public function scheduleMeetingReminders(Meeting $meeting): void
     {
         $startUtc = $meeting->scheduled_start_utc;
 
-        // 1. 24-hour reminder
         $reminder24h = $startUtc->copy()->subHours(24);
         if ($reminder24h->isFuture()) {
             MeetingReminder::updateOrCreate(
@@ -126,7 +117,6 @@ class NotificationService
             );
         }
 
-        // 2. 30-minute reminder
         $reminder30m = $startUtc->copy()->subMinutes(30);
         if ($reminder30m->isFuture()) {
             MeetingReminder::updateOrCreate(
@@ -136,9 +126,6 @@ class NotificationService
         }
     }
 
-    /**
-     * Cancel all active reminders when meeting is rescheduled or cancelled
-     */
     public function cancelMeetingReminders(Meeting $meeting): void
     {
         MeetingReminder::where('meeting_id', $meeting->id)
@@ -147,101 +134,69 @@ class NotificationService
     }
 
     /**
-     * Handle first meeting & follow-up meeting notifications across Closer, Sales Head, and Booker
+     * Notify Sales Person and mandatory Sales Head when an Online or Physical meeting is booked.
      */
     public function notifyMeetingScheduled(Meeting $meeting): void
     {
-        $closer = $meeting->closer;
+        $salesPerson = $meeting->salesPerson ?? $meeting->closer;
         $salesHead = $meeting->salesHead;
-        $booker = $meeting->bookedBy;
-        $actor = Auth::user() ?? ($meeting->is_first_meeting ? $booker : ($closer ?? $salesHead));
-        $clientName = $meeting->lead->business_name;
+        $actor = Auth::user() ?? $meeting->bookedBy ?? $salesPerson ?? $salesHead;
+        $clientName = $meeting->lead?->business_name ?? 'Client';
         $meetingUrl = route('meetings.show', $meeting->id);
-        $meetingLabel = $meeting->is_first_meeting ? 'First Consultation' : 'Follow-up Meeting';
-        $isSalesHeadFallback = (bool) $meeting->assigned_to_sales_head || $closer === null;
+        $modeTag = $meeting->isPhysical() ? 'Physical' : 'Online';
+        $meetingLabel = $meeting->is_first_meeting ? "{$modeTag} Meeting" : "{$modeTag} Follow-up";
+        $locationSummary = $meeting->isPhysical()
+            ? (' at ' . ($meeting->location_address ?: 'Client Location'))
+            : ' (Zoom)';
 
-        // In-App Notification to Closer (when a Closer is assigned)
-        if ($closer) {
-            $closerLocalTime = $meeting->getLocalStart($closer->timezone ?: 'UTC')->format('M d, Y g:i A T');
+        if ($salesPerson) {
+            $localTime = $meeting->getLocalStart($salesPerson->timezone ?: 'Asia/Karachi')->format('M d, Y g:i A T');
             $this->sendInApp(
-                $closer,
-                "New {$meetingLabel}: {$clientName}",
-                "{$actor?->name} scheduled a {$meetingLabel} with {$clientName} on {$closerLocalTime}.",
+                $salesPerson,
+                "{$meetingLabel} Scheduled: {$clientName}",
+                "{$actor?->name} scheduled a {$meetingLabel} with {$clientName} on {$localTime}{$locationSummary}. Sales Head: " . ($salesHead?->name ?? 'Assigned') . '.',
                 'meeting_booked',
                 $meetingUrl,
-                ['meeting_id' => $meeting->id, 'lead_id' => $meeting->lead_id],
+                ['meeting_id' => $meeting->id, 'lead_id' => $meeting->lead_id, 'meeting_mode' => $meeting->meeting_mode],
                 $actor,
                 'info',
                 'meetings',
-                "meeting_booked:{$meeting->id}:closer:{$closer->id}"
+                "meeting_booked:{$meeting->id}:sp:{$salesPerson->id}"
             );
         }
 
-        // In-App Notification to Sales Head / Admin (each Admin notified strictly once)
         $admins = User::whereHas('role', fn($q) => $q->where('name', 'admin'))->where('status', 'active')->get();
         foreach ($admins as $admin) {
-            $adminLocalTime = $meeting->getLocalStart($admin->timezone ?: 'UTC')->format('M d, Y g:i A T');
-            $adminMsg = $isSalesHeadFallback
-                ? "Assigned to Sales Head (no Closer available): {$meetingLabel} with {$clientName} on {$adminLocalTime}. Booked by {$booker?->name}."
-                : "Meeting with {$clientName} on {$adminLocalTime} with Closer {$closer?->name}.";
-
+            if ($salesPerson && $admin->id === $salesPerson->id) {
+                continue;
+            }
+            $adminLocalTime = $meeting->getLocalStart($admin->timezone ?: 'Asia/Karachi')->format('M d, Y g:i A T');
             $this->sendInApp(
                 $admin,
-                ($isSalesHeadFallback ? "[Sales Head Assigned] {$meetingLabel}: {$clientName}" : "{$meetingLabel} Scheduled: {$clientName}"),
-                $adminMsg,
+                "{$meetingLabel} Booked: {$clientName}",
+                "Mandatory Sales Head attendance — {$meetingLabel} with {$clientName} on {$adminLocalTime}{$locationSummary} (Sales Person: " . ($salesPerson?->name ?? 'N/A') . ').',
                 'meeting_booked',
                 $meetingUrl,
-                [
-                    'meeting_id' => $meeting->id,
-                    'lead_id' => $meeting->lead_id,
-                    'assigned_to_sales_head' => $isSalesHeadFallback,
-                ],
+                ['meeting_id' => $meeting->id, 'lead_id' => $meeting->lead_id, 'meeting_mode' => $meeting->meeting_mode],
                 $actor,
-                $isSalesHeadFallback ? 'warning' : 'info',
+                'info',
                 'meetings',
                 "meeting_booked:{$meeting->id}:admin:{$admin->id}"
             );
         }
 
-        // In-App Notification to Booker (if distinct from closer/admin already notified — never includes join link)
-        if ($booker && $booker->id !== $closer?->id && !$booker->isAdmin()) {
-            $bookerLocalTime = $meeting->getLocalStart($booker->timezone ?: 'UTC')->format('M d, Y g:i A T');
-            $assigneeText = $isSalesHeadFallback
-                ? ('Sales Head (' . ($salesHead?->name ?? 'Sales Head') . ')')
-                : ('Closer ' . $closer?->name);
-
-            $this->sendInApp(
-                $booker,
-                "{$meetingLabel} Confirmed: {$clientName}",
-                "Meeting with {$clientName} is confirmed for {$bookerLocalTime}, assigned to {$assigneeText}.",
-                'meeting_booked',
-                $meetingUrl,
-                [
-                    'meeting_id' => $meeting->id,
-                    'lead_id' => $meeting->lead_id,
-                    'assigned_to_sales_head' => $isSalesHeadFallback,
-                ],
-                $actor,
-                'success',
-                'meetings',
-                "meeting_booked:{$meeting->id}:booker:{$booker->id}"
-            );
-        }
-
-        // Schedule automated background reminders (24h & 30m)
         $this->scheduleMeetingReminders($meeting);
     }
 
-    /**
-     * Notify Sales Head, assigned Closer (if any), and Booker when a meeting is cancelled
-     */
     public function notifyMeetingCancelled(Meeting $meeting, User $actor, string $reason): void
     {
         $clientName = $meeting->lead?->business_name ?? 'Prospect';
         $meetingUrl = route('meetings.show', $meeting->id);
 
         $recipients = collect();
-        if ($meeting->closer) {
+        if ($meeting->salesPerson) {
+            $recipients->push($meeting->salesPerson);
+        } elseif ($meeting->closer) {
             $recipients->push($meeting->closer);
         }
         if ($meeting->bookedBy) {
@@ -251,7 +206,7 @@ class NotificationService
         $recipients = $recipients->merge($admins)->unique('id');
 
         foreach ($recipients as $recipient) {
-            $localTime = $meeting->getLocalStart($recipient->timezone ?: 'UTC')->format('M d, Y g:i A T');
+            $localTime = $meeting->getLocalStart($recipient->timezone ?: 'Asia/Karachi')->format('M d, Y g:i A T');
             $this->sendInApp(
                 $recipient,
                 "Meeting Cancelled: {$clientName}",
@@ -267,195 +222,21 @@ class NotificationService
         }
     }
 
-    /**
-     * Notify Booker when assigned Closer (or Admin) approves a booked meeting as Qualified
-     */
-    public function notifyMeetingQualified(Meeting $meeting, User $reviewer): void
-    {
-        $booker = $meeting->bookedBy;
-        $clientName = $meeting->lead?->business_name ?? 'Prospect';
-        $meetingUrl = route('meetings.show', $meeting->id);
-
-        if ($booker && (int) $booker->id !== (int) $reviewer->id) {
-            $this->sendInApp(
-                $booker,
-                "Booking Qualified: {$clientName}",
-                "{$reviewer->name} verified your booking for {$clientName} as Qualified. It now counts toward your targets and progress!",
-                'meeting_qualified',
-                $meetingUrl,
-                [
-                    'meeting_id' => $meeting->id,
-                    'lead_id' => $meeting->lead_id,
-                    'qualification_status' => Meeting::QUALIFICATION_QUALIFIED,
-                ],
-                $reviewer,
-                'success',
-                'meetings',
-                "meeting_qualified:{$meeting->id}:booker:{$booker->id}"
-            );
-        }
-    }
-
-    /**
-     * Notify Admin / Sales Head in URGENT mode (and inform Booker) when Closer flags a meeting for Disqualification Approval
-     */
-    public function notifyDisqualificationRequested(Meeting $meeting, User $closer, string $reason): void
-    {
-        $clientName = $meeting->lead?->business_name ?? 'Prospect';
-        $booker = $meeting->bookedBy;
-        $meetingUrl = route('meetings.show', $meeting->id);
-
-        $admins = User::whereHas('role', fn($q) => $q->where('name', 'admin'))
-            ->where('status', 'active')
-            ->get();
-
-        foreach ($admins as $admin) {
-            $this->sendInApp(
-                $admin,
-                "URGENT Disqualification Approval: {$clientName}",
-                "Closer {$closer->name} requested disqualification for {$clientName} (Booked by {$booker?->name}). Reason: {$reason}",
-                'disqualification_requested',
-                $meetingUrl,
-                [
-                    'meeting_id' => $meeting->id,
-                    'lead_id' => $meeting->lead_id,
-                    'closer_id' => $closer->id,
-                    'reason' => $reason,
-                    'urgent' => true,
-                ],
-                $closer,
-                'urgent',
-                'meetings',
-                "disqual_req:{$meeting->id}:admin:{$admin->id}"
-            );
-        }
-
-        if ($booker && (int) $booker->id !== (int) $closer->id) {
-            $this->sendInApp(
-                $booker,
-                "Booking Sent to Admin for Qualification Review: {$clientName}",
-                "Closer {$closer->name} flagged {$clientName} for disqualification review. Reason: {$reason}. Pending Admin decision.",
-                'disqualification_requested',
-                $meetingUrl,
-                [
-                    'meeting_id' => $meeting->id,
-                    'lead_id' => $meeting->lead_id,
-                    'qualification_status' => Meeting::QUALIFICATION_DISQUALIFICATION_PENDING,
-                ],
-                $closer,
-                'warning',
-                'meetings',
-                "disqual_req:{$meeting->id}:booker:{$booker->id}"
-            );
-        }
-    }
-
-    /**
-     * Notify Booker & Closer once Admin / Sales Head approves or rejects a Disqualification Request
-     */
-    public function notifyDisqualificationDecision(Meeting $meeting, User $admin, string $decision, ?string $adminNotes = null): void
-    {
-        $clientName = $meeting->lead?->business_name ?? 'Prospect';
-        $booker = $meeting->bookedBy;
-        $closer = $meeting->closer;
-        $meetingUrl = route('meetings.show', $meeting->id);
-        $notesSuffix = $adminNotes ? " Admin Notes: {$adminNotes}" : '';
-
-        if ($decision === 'approved') {
-            if ($booker) {
-                $this->sendInApp(
-                    $booker,
-                    "Booking Disqualified by Admin: {$clientName}",
-                    "Admin {$admin->name} approved disqualification for {$clientName}. Reason: {$meeting->disqualification_reason}.{$notesSuffix} This booking will not count toward your targets.",
-                    'meeting_disqualified',
-                    $meetingUrl,
-                    [
-                        'meeting_id' => $meeting->id,
-                        'lead_id' => $meeting->lead_id,
-                        'qualification_status' => Meeting::QUALIFICATION_DISQUALIFIED,
-                    ],
-                    $admin,
-                    'urgent',
-                    'meetings',
-                    "disqual_dec_approved:{$meeting->id}:booker:{$booker->id}"
-                );
-            }
-            if ($closer && (int) $closer->id !== (int) $admin->id) {
-                $this->sendInApp(
-                    $closer,
-                    "Disqualification Approved: {$clientName}",
-                    "Admin {$admin->name} approved your disqualification request for {$clientName}.{$notesSuffix}",
-                    'meeting_disqualified',
-                    $meetingUrl,
-                    [
-                        'meeting_id' => $meeting->id,
-                        'lead_id' => $meeting->lead_id,
-                        'qualification_status' => Meeting::QUALIFICATION_DISQUALIFIED,
-                    ],
-                    $admin,
-                    'info',
-                    'meetings',
-                    "disqual_dec_approved:{$meeting->id}:closer:{$closer->id}"
-                );
-            }
-        } else {
-            if ($booker) {
-                $this->sendInApp(
-                    $booker,
-                    "Booking Confirmed Qualified by Admin: {$clientName}",
-                    "Admin {$admin->name} rejected the disqualification request for {$clientName}. Your booking is Qualified and counts toward your targets and progress!{$notesSuffix}",
-                    'disqualification_rejected',
-                    $meetingUrl,
-                    [
-                        'meeting_id' => $meeting->id,
-                        'lead_id' => $meeting->lead_id,
-                        'qualification_status' => Meeting::QUALIFICATION_QUALIFIED,
-                    ],
-                    $admin,
-                    'success',
-                    'meetings',
-                    "disqual_dec_rejected:{$meeting->id}:booker:{$booker->id}"
-                );
-            }
-            if ($closer && (int) $closer->id !== (int) $admin->id) {
-                $this->sendInApp(
-                    $closer,
-                    "Disqualification Overruled — Meeting Qualified: {$clientName}",
-                    "Admin {$admin->name} rejected your disqualification request for {$clientName}. The meeting remains Confirmed and Qualified.{$notesSuffix}",
-                    'disqualification_rejected',
-                    $meetingUrl,
-                    [
-                        'meeting_id' => $meeting->id,
-                        'lead_id' => $meeting->lead_id,
-                        'qualification_status' => Meeting::QUALIFICATION_QUALIFIED,
-                    ],
-                    $admin,
-                    'warning',
-                    'meetings',
-                    "disqual_dec_rejected:{$meeting->id}:closer:{$closer->id}"
-                );
-            }
-        }
-    }
-
-    /**
-     * Notify Admins (and assigned Closer) on Rescheduling Request
-     */
     public function notifyRescheduleRequested(ReschedulingRequest $request): void
     {
         $meeting = $request->meeting;
-        $booker = $request->requestedBy;
+        $requester = $request->requestedBy;
         $admins = User::whereHas('role', fn($q) => $q->where('name', 'admin'))->where('status', 'active')->get();
 
         foreach ($admins as $admin) {
             $this->sendInApp(
                 $admin,
                 'Rescheduling Request: ' . $meeting->lead->business_name,
-                "Booker {$booker->name} requested to reschedule {$meeting->lead->business_name}. Reason: {$request->reason}",
+                "{$requester->name} requested to reschedule {$meeting->lead->business_name}. Reason: {$request->reason}",
                 'reschedule_requested',
                 route('rescheduling.show', $request->id),
                 ['rescheduling_request_id' => $request->id, 'meeting_id' => $meeting->id],
-                $booker,
+                $requester,
                 'warning',
                 'rescheduling',
                 "reschedule_req:{$request->id}:admin:{$admin->id}"
@@ -463,15 +244,13 @@ class NotificationService
         }
     }
 
-    /**
-     * Notify relevant stakeholders on Rescheduling approval, decline, alternative proposal, or acceptance
-     */
     public function notifyRescheduleDecision(ReschedulingRequest $req, string $decision, User $actor, ?string $notes = null): void
     {
         $meeting = $req->meeting;
         $clientName = $meeting->lead->business_name;
         $meetingUrl = route('meetings.show', $meeting->id);
         $reqUrl = route('rescheduling.show', $req->id);
+        $salesPerson = $meeting->salesPerson ?? $meeting->closer;
 
         if ($decision === 'approved') {
             if ($req->requestedBy) {
@@ -485,22 +264,22 @@ class NotificationService
                     $actor,
                     'success',
                     'rescheduling',
-                    "reschedule_approved:{$req->id}:booker:{$req->requestedBy->id}"
+                    "reschedule_approved:{$req->id}:req:{$req->requestedBy->id}"
                 );
             }
-            if ($meeting->closer && $meeting->closer->id !== $req->requested_by) {
-                $closerLocal = $meeting->getLocalStart($meeting->closer->timezone ?: 'UTC')->format('M d, Y g:i A T');
+            if ($salesPerson && $salesPerson->id !== $req->requested_by) {
+                $local = $meeting->getLocalStart($salesPerson->timezone ?: 'Asia/Karachi')->format('M d, Y g:i A T');
                 $this->sendInApp(
-                    $meeting->closer,
+                    $salesPerson,
                     'Meeting Rescheduled: ' . $clientName,
-                    "Meeting with {$clientName} has been moved to {$closerLocal}.",
+                    "Meeting with {$clientName} has been moved to {$local}.",
                     'meeting_rescheduled',
                     $meetingUrl,
                     ['meeting_id' => $meeting->id],
                     $actor,
                     'warning',
                     'rescheduling',
-                    "reschedule_approved:{$req->id}:closer:{$meeting->closer->id}"
+                    "reschedule_approved:{$req->id}:sp:{$salesPerson->id}"
                 );
             }
         } elseif ($decision === 'declined') {
@@ -508,14 +287,14 @@ class NotificationService
                 $this->sendInApp(
                     $req->requestedBy,
                     'Rescheduling Declined: ' . $clientName,
-                    'Admin declined the rescheduling request. Reason: ' . ($notes ?: 'Original slot remains active.'),
+                    'Sales Head declined the rescheduling request. Reason: ' . ($notes ?: 'Original slot remains active.'),
                     'meeting_rescheduled',
                     $meetingUrl,
                     ['meeting_id' => $meeting->id],
                     $actor,
                     'urgent',
                     'rescheduling',
-                    "reschedule_declined:{$req->id}:booker:{$req->requestedBy->id}"
+                    "reschedule_declined:{$req->id}:req:{$req->requestedBy->id}"
                 );
             }
         } elseif ($decision === 'alternative_suggested') {
@@ -523,14 +302,14 @@ class NotificationService
                 $this->sendInApp(
                     $req->requestedBy,
                     'Alternative Meeting Time Suggested: ' . $clientName,
-                    'Admin suggested an alternative time slot. Please review and respond.',
+                    'Sales Head suggested an alternative time slot. Please review and respond.',
                     'meeting_rescheduled',
                     $reqUrl,
                     ['rescheduling_request_id' => $req->id],
                     $actor,
                     'warning',
                     'rescheduling',
-                    "reschedule_alt:{$req->id}:booker:{$req->requestedBy->id}"
+                    "reschedule_alt:{$req->id}:req:{$req->requestedBy->id}"
                 );
             }
         } elseif ($decision === 'alternative_accepted') {
@@ -547,21 +326,6 @@ class NotificationService
                     'success',
                     'rescheduling',
                     "reschedule_alt_acc:{$req->id}:admin:{$admin->id}"
-                );
-            }
-            if ($meeting->closer) {
-                $closerLocal = $meeting->getLocalStart($meeting->closer->timezone ?: 'UTC')->format('M d, Y g:i A T');
-                $this->sendInApp(
-                    $meeting->closer,
-                    'Meeting Rescheduled: ' . $clientName,
-                    "Meeting with {$clientName} moved to {$closerLocal} (alternative slot accepted).",
-                    'meeting_rescheduled',
-                    $meetingUrl,
-                    ['meeting_id' => $meeting->id],
-                    $actor,
-                    'warning',
-                    'rescheduling',
-                    "reschedule_alt_acc:{$req->id}:closer:{$meeting->closer->id}"
                 );
             }
         } elseif ($decision === 'alternative_declined') {
@@ -584,93 +348,94 @@ class NotificationService
     }
 
     /**
-     * Notify Closer, Admin & Original Booker on Deal Closure submission/return/approval
+     * Notify Sales Head & Sales Person on Deal Submitted (awaiting receipt), Deal Won (receipt attached), or Return.
      */
     public function notifyDealStatus(DealClosureRequest $deal, string $action, ?string $notes = null): void
     {
-        $closer = $deal->closer;
-        $actor = Auth::user();
+        $owner = $deal->salesPerson ?? $deal->closer;
+        $actor = Auth::user() ?? $owner;
         $url = route('deals.show', $deal->id);
         $amountFormatted = $deal->currency . ' ' . number_format((float) $deal->deal_amount, 2);
-        $businessName = $deal->lead->business_name;
+        $businessName = $deal->lead?->business_name ?? 'Client';
+        $clientTypeTag = $deal->client_type === 'existing_client' ? 'Existing Client Upsell' : 'New Client';
 
         if ($action === 'submitted') {
             $admins = User::whereHas('role', fn($q) => $q->where('name', 'admin'))->where('status', 'active')->get();
             foreach ($admins as $admin) {
                 $this->sendInApp(
                     $admin,
-                    'Deal Closure Request Submitted',
-                    "Closer {$closer->name} submitted a deal closure request of {$amountFormatted} for {$businessName}.",
+                    "Deal Submitted (Awaiting Payment Receipt): {$businessName}",
+                    "{$owner?->name} submitted a {$clientTypeTag} deal of {$amountFormatted} for {$businessName}. Waiting for payment receipt attachment.",
                     'deal_submitted',
                     $url,
                     ['deal_id' => $deal->id, 'version' => $deal->current_version],
-                    $actor ?? $closer,
-                    'urgent',
+                    $actor,
+                    'info',
                     'deals',
                     "deal_submitted:{$deal->id}:v{$deal->current_version}:admin:{$admin->id}"
                 );
             }
-        } elseif ($action === 'approved') {
-            if ($closer) {
+        } elseif (in_array($action, ['won', 'approved'], true)) {
+            // Notify all Sales Heads immediately when payment receipt closes a deal!
+            $admins = User::whereHas('role', fn($q) => $q->where('name', 'admin'))->where('status', 'active')->get();
+            foreach ($admins as $admin) {
                 $this->sendInApp(
-                    $closer,
-                    'Deal Approved: ' . $businessName,
-                    "Your deal for {$businessName} ({$amountFormatted}) was officially approved by Sales Head!",
-                    'deal_approved',
+                    $admin,
+                    "Deal Won (Payment Receipt Verified): {$businessName}",
+                    "{$owner?->name} attached the client payment receipt and closed {$businessName} ({$amountFormatted} · {$clientTypeTag})!",
+                    'deal_won',
                     $url,
-                    ['deal_id' => $deal->id],
+                    ['deal_id' => $deal->id, 'client_type' => $deal->client_type],
                     $actor,
                     'success',
                     'deals',
-                    "deal_approved:{$deal->id}:closer:{$closer->id}"
+                    "deal_won:{$deal->id}:admin:{$admin->id}"
                 );
             }
-            $booker = $deal->lead?->assignedBooker;
-            if ($booker && $booker->id !== $closer?->id && !$booker->isAdmin()) {
+
+            if ($owner && !$owner->isAdmin()) {
                 $this->sendInApp(
-                    $booker,
-                    'Booked Lead Closed & Won: ' . $businessName,
-                    "Congratulations! Your lead {$businessName} was closed and approved by Sales Head.",
-                    'deal_approved',
-                    route('leads.show', $deal->lead_id),
-                    ['deal_id' => $deal->id, 'lead_id' => $deal->lead_id],
-                    $actor,
+                    $owner,
+                    "Congratulations! Deal Won: {$businessName}",
+                    "Payment receipt attached for {$businessName} ({$amountFormatted}). Client & delivery project are now live!",
+                    'deal_won',
+                    $url,
+                    ['deal_id' => $deal->id, 'system_generated' => true],
+                    null,
                     'success',
                     'deals',
-                    "deal_approved:{$deal->id}:booker:{$booker->id}"
+                    "deal_won:{$deal->id}:owner:{$owner->id}"
                 );
             }
         } elseif ($action === 'returned') {
-            if ($closer) {
+            if ($owner) {
                 $this->sendInApp(
-                    $closer,
-                    'Deal Returned with Questions: ' . $businessName,
-                    "Sales Head returned your deal package for {$businessName}. Notes: {$notes}",
+                    $owner,
+                    'Deal Returned with Notes: ' . $businessName,
+                    "Sales Head added review notes for {$businessName}: {$notes}",
                     'deal_returned',
                     $url,
                     ['deal_id' => $deal->id],
                     $actor,
                     'warning',
                     'deals',
-                    "deal_returned:{$deal->id}:v{$deal->current_version}:closer:{$closer->id}"
+                    "deal_returned:{$deal->id}:v{$deal->current_version}:owner:{$owner->id}"
                 );
             }
         }
     }
 
-    /**
-     * Notify user when assigned a new lead (respecting role visibility)
-     */
-    public function notifyLeadAssigned(Lead $lead, User $recipient, ?User $actor = null, string $roleLabel = 'Booker'): void
+    public function notifyLeadAssigned(Lead $lead, User $recipient, ?User $actor = null, string $roleLabel = 'Sales Person'): void
     {
         if ($actor && $actor->id === $recipient->id) {
             return;
         }
 
+        $sourceInfo = $lead->source_of_lead ? " ({$lead->source_of_lead})" : '';
         $this->sendInApp(
             $recipient,
             'New Lead Assigned: ' . $lead->business_name,
-            ($actor ? "{$actor->name} assigned" : 'You have been assigned') . " {$lead->business_name} to you as {$roleLabel}.",
+            ($actor ? "{$actor->name} assigned" : 'You have been assigned') . " {$lead->business_name}{$sourceInfo} to you.",
             'lead_assigned',
             route('leads.show', $lead->id),
             ['lead_id' => $lead->id],
@@ -681,9 +446,31 @@ class NotificationService
         );
     }
 
-    /**
-     * Notify relevant authorized stakeholders when a lead's status / pipeline stage changes
-     */
+    public function notifyAdLeadArrived(Lead $lead): void
+    {
+        $admins = User::whereHas('role', fn($q) => $q->where('name', 'admin'))->where('status', 'active')->get();
+        $source = $lead->source_of_lead ?: 'Paid Ads';
+        $url = $lead->lead_pool_status === 'unassigned'
+            ? route('leads.distribution')
+            : route('leads.show', $lead->id);
+
+        foreach ($admins as $admin) {
+            $this->sendInApp(
+                $admin,
+                "New {$source} Lead: {$lead->business_name}",
+                "Inbound lead from {$source} ({$lead->client_name} · {$lead->phone})"
+                    . ($lead->lead_pool_status === 'unassigned' ? ' is waiting in Lead Distribution Pool.' : ' was auto-assigned.'),
+                'ad_lead_received',
+                $url,
+                ['lead_id' => $lead->id, 'source' => $source, 'system_generated' => true],
+                null,
+                'info',
+                'leads',
+                "ad_lead:{$lead->id}:admin:{$admin->id}"
+            );
+        }
+    }
+
     public function notifyLeadStatusChanged(Lead $lead, string $oldStatus, string $newStatus, User $actor): void
     {
         if ($oldStatus === $newStatus) {
@@ -692,19 +479,16 @@ class NotificationService
 
         $prettyNew = ucwords(str_replace('_', ' ', $newStatus));
         $severity = match ($newStatus) {
-            'demo_requested', 'proposal_requested', 'negotiation' => 'info',
             'deal_lost', 'not_interested' => 'warning',
             default => 'info',
         };
 
         $recipients = collect();
-        if ($lead->assignedBooker && $lead->assignedBooker->id !== $actor->id) {
-            $recipients->push($lead->assignedBooker);
+        $owner = $lead->assignedSalesPerson ?? $lead->assignedBooker;
+        if ($owner && $owner->id !== $actor->id) {
+            $recipients->push($owner);
         }
-        if ($lead->assignedCloser && $lead->assignedCloser->id !== $actor->id) {
-            $recipients->push($lead->assignedCloser);
-        }
-        if (in_array($newStatus, ['demo_requested', 'proposal_requested', 'negotiation'], true)) {
+        if (in_array($newStatus, ['demo_requested', 'proposal_requested', 'proposal_sent', 'negotiation'], true)) {
             $admins = User::whereHas('role', fn($q) => $q->where('name', 'admin'))
                 ->where('status', 'active')
                 ->where('id', '!=', $actor->id)
@@ -728,9 +512,112 @@ class NotificationService
         }
     }
 
-    /**
-     * Notify assigned user for due follow-up reminders (idempotent via dedupe_key)
-     */
+    public function notifyDailyReportDraftReady(DailySalesReport $report): void
+    {
+        $user = $report->user;
+        if (!$user || $user->status !== 'active') {
+            return;
+        }
+
+        $dateStr = $report->report_date->format('D, M d, Y');
+        $this->sendInApp(
+            $user,
+            "Daily EOD Report Ready ({$dateStr})",
+            "Your automated Day-Shift report for {$dateStr} has been drafted from today's CRM logs. Review, add off-system updates, and submit!",
+            'daily_report_draft',
+            route('daily_reports.show', $report->id),
+            ['daily_report_id' => $report->id, 'system_generated' => true],
+            null,
+            'warning',
+            'reports',
+            "daily_report_draft:{$report->id}"
+        );
+    }
+
+    public function notifyDailyReportSubmitted(DailySalesReport $report, User $actor): void
+    {
+        $admins = User::whereHas('role', fn($q) => $q->where('name', 'admin'))
+            ->where('status', 'active')
+            ->where('id', '!=', $actor->id)
+            ->get();
+
+        $dateStr = $report->report_date->format('M d, Y');
+        $m = $report->final_metrics ?? [];
+        $summary = sprintf(
+            '%d Calls · %d WA Follow-ups · %d Meetings Scheduled · %d Proposals · %d Contracts',
+            (int) ($m['calls'] ?? 0),
+            (int) ($m['whatsapp_followups'] ?? 0),
+            (int) ($m['meetings_scheduled'] ?? 0),
+            (int) ($m['proposals'] ?? 0),
+            (int) ($m['contracts'] ?? 0)
+        );
+
+        foreach ($admins as $admin) {
+            $this->sendInApp(
+                $admin,
+                "Daily Report Submitted: {$actor->name} ({$dateStr})",
+                "{$actor->name} submitted their daily report: {$summary}.",
+                'daily_report_submitted',
+                route('daily_reports.show', $report->id),
+                ['daily_report_id' => $report->id, 'sales_person_id' => $actor->id],
+                $actor,
+                'success',
+                'reports',
+                "daily_report_submitted:{$report->id}:admin:{$admin->id}"
+            );
+        }
+    }
+
+    public function notifyProjectUpdate(ClientProject $project, string $summary, User $actor): void
+    {
+        $admins = User::whereHas('role', fn($q) => $q->where('name', 'admin'))
+            ->where('status', 'active')
+            ->where('id', '!=', $actor->id)
+            ->get();
+
+        $recipients = collect($admins);
+        if ($project->owner && $project->owner->id !== $actor->id) {
+            $recipients->push($project->owner);
+        }
+
+        foreach ($recipients->unique('id') as $recipient) {
+            $this->sendInApp(
+                $recipient,
+                "Project Update: {$project->project_title}",
+                "{$actor->name} logged an update ({$project->progress_percent}%): " . mb_substr($summary, 0, 120),
+                'project_update',
+                route('projects.show', $project->id),
+                ['project_id' => $project->id],
+                $actor,
+                'info',
+                'projects',
+                "project_update:{$project->id}:" . now()->format('YmdHi') . ":to:{$recipient->id}"
+            );
+        }
+    }
+
+    public function notifyWhatsAppInbound(WhatsAppConversation $conversation, string $preview): void
+    {
+        $owner = $conversation->account?->user;
+        if (!$owner || $owner->status !== 'active') {
+            return;
+        }
+
+        $sender = $conversation->contact_name ?: $conversation->contact_phone;
+        $this->sendInApp(
+            $owner,
+            "WhatsApp: {$sender}",
+            mb_substr($preview, 0, 140),
+            'whatsapp_inbound',
+            route('whatsapp.index', ['conversation' => $conversation->id]),
+            ['conversation_id' => $conversation->id, 'system_generated' => true],
+            null,
+            'info',
+            'whatsapp',
+            "wa_in:{$conversation->id}:" . now()->format('YmdHi')
+        );
+    }
+
     public function notifyFollowUpReminder(FollowUp $followUp): void
     {
         $assignee = $followUp->assignedUser;
@@ -740,7 +627,7 @@ class NotificationService
 
         $businessName = $followUp->lead?->business_name ?? 'Prospect';
         $dueLabel = $followUp->due_date
-            ? $followUp->due_date->copy()->setTimezone($assignee->timezone ?: 'UTC')->format('M d, g:i A T')
+            ? $followUp->due_date->copy()->setTimezone($assignee->timezone ?: 'Asia/Karachi')->format('M d, g:i A T')
             : 'Due soon';
 
         $this->sendInApp(
@@ -757,9 +644,6 @@ class NotificationService
         );
     }
 
-    /**
-     * Notify active team members when Admin publishes a Team Hub announcement or recognition
-     */
     public function notifyAnnouncement(TeamAnnouncement $post, User $author): void
     {
         $recipients = User::where('status', 'active')
@@ -790,16 +674,13 @@ class NotificationService
         }
     }
 
-    /**
-     * Notify newly added employee/operator & other Admins on team account creation
-     */
     public function notifyNewTeamMember(User $newUser, User $createdBy): void
     {
         $roleLabel = $newUser->role?->display_name ?? ucfirst($newUser->role?->name ?? 'Team Member');
 
         $this->sendInApp(
             $newUser,
-            'Welcome to Sales CRM!',
+            'Welcome to SalesCRM ArtxPro!',
             "Your {$roleLabel} account has been activated by {$createdBy->name}. Configure your timezone & notification preferences anytime.",
             'team_member',
             route('profile'),
@@ -819,7 +700,7 @@ class NotificationService
             $this->sendInApp(
                 $admin,
                 'New Team Member Added: ' . $newUser->name,
-                "{$createdBy->name} added {$newUser->name} ({$roleLabel}) to the Sales CRM.",
+                "{$createdBy->name} added {$newUser->name} ({$roleLabel}) to SalesCRM ArtxPro.",
                 'team_member',
                 route('users.edit', $newUser->id),
                 ['new_user_id' => $newUser->id],
@@ -834,9 +715,9 @@ class NotificationService
     protected function inferSeverity(string $type): string
     {
         return match ($type) {
-            'deal_approved', 'achievement', 'meeting_qualified', 'disqualification_rejected' => 'success',
-            'deal_submitted', 'dnc_alert', 'disqualification_requested', 'meeting_disqualified' => 'urgent',
-            'deal_returned', 'reschedule_requested', 'meeting_rescheduled', 'meeting_cancelled', 'reminder' => 'warning',
+            'deal_won', 'deal_approved', 'achievement', 'daily_report_submitted' => 'success',
+            'dnc_alert' => 'urgent',
+            'deal_returned', 'reschedule_requested', 'meeting_rescheduled', 'meeting_cancelled', 'reminder', 'daily_report_draft', 'daily_report_reminder' => 'warning',
             default => 'info',
         };
     }
@@ -844,10 +725,13 @@ class NotificationService
     protected function inferCategory(string $type): string
     {
         return match ($type) {
-            'lead_assigned', 'lead_status_changed', 'dnc_alert' => 'leads',
-            'meeting_booked', 'meeting_cancelled', 'meeting_qualified', 'disqualification_requested', 'meeting_disqualified', 'disqualification_rejected' => 'meetings',
+            'lead_assigned', 'lead_status_changed', 'ad_lead_received', 'dnc_alert' => 'leads',
+            'meeting_booked', 'meeting_cancelled' => 'meetings',
             'reschedule_requested', 'meeting_rescheduled' => 'rescheduling',
-            'deal_submitted', 'deal_approved', 'deal_returned' => 'deals',
+            'deal_submitted', 'deal_won', 'deal_approved', 'deal_returned' => 'deals',
+            'project_created', 'project_update' => 'projects',
+            'daily_report_draft', 'daily_report_submitted', 'daily_report_reminder' => 'reports',
+            'whatsapp_inbound' => 'whatsapp',
             'reminder' => 'reminders',
             'announcement' => 'announcements',
             'team_member' => 'team',

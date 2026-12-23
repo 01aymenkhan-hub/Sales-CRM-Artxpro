@@ -62,13 +62,14 @@ class AuthController extends Controller
                 $request->session()->regenerateToken();
                 AuditService::log('user_login_blocked_inactive', $user, null, ['email' => $user->email], $user);
                 return back()->withErrors([
-                    'email' => 'Your account is deactivated. Please contact your administrator.',
+                    'email' => 'Your account is deactivated. Please contact your Sales Head.',
                 ]);
             }
 
             RateLimiter::clear($throttleKey);
             $user->update(['last_login_at' => now()]);
-            session(['theme' => $user->theme_preference ?? 'light']);
+            $safeTheme = in_array($user->theme_preference, ['light', 'dark'], true) ? $user->theme_preference : 'light';
+            session(['theme' => $safeTheme]);
             $request->session()->regenerate();
 
             AuditService::log('user_login', $user, null, ['email' => $user->email], $user);
@@ -102,7 +103,7 @@ class AuthController extends Controller
     {
         $user = Auth::user();
         $requested = $request->input('theme');
-        $allowed = ['light', 'dark', 'gamification'];
+        $allowed = ['light', 'dark'];
 
         if (is_string($requested) && in_array($requested, $allowed, true)) {
             $newTheme = $requested;
@@ -127,11 +128,10 @@ class AuthController extends Controller
     {
         $user = Auth::user();
         $timezones = \DateTimeZone::listIdentifiers();
-        $gamificationSummary = app(\App\Services\GamificationService::class)->getUserGamificationSummary($user);
-        $schedules = $user->hasWorkingSchedule() ? UserWorkingSchedule::resolvedWeekForUser($user) : collect();
-        $overrides = $user->hasWorkingSchedule() ? $user->scheduleOverrides()->orderByDesc('date')->get() : collect();
+        $schedules = UserWorkingSchedule::resolvedWeekForUser($user);
+        $overrides = $user->scheduleOverrides()->orderByDesc('date')->get();
 
-        return view('profile.index', compact('user', 'timezones', 'gamificationSummary', 'schedules', 'overrides'));
+        return view('profile.index', compact('user', 'timezones', 'schedules', 'overrides'));
     }
 
     public function updateProfile(Request $request): RedirectResponse
@@ -143,7 +143,7 @@ class AuthController extends Controller
             'phone' => ['nullable', 'string', 'max:50'],
             'country' => ['required', 'string', 'max:100'],
             'timezone' => ['required', 'string', 'in:' . implode(',', \DateTimeZone::listIdentifiers())],
-            'theme_preference' => ['required', 'in:light,dark,gamification'],
+            'theme_preference' => ['required', 'in:light,dark'],
             'avatar' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:3072'],
             'password' => ['nullable', 'string', 'min:8', 'confirmed'],
         ]);

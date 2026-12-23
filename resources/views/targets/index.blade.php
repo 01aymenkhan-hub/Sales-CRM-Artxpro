@@ -39,7 +39,7 @@
         @forelse($targets as $target)
             @php
                 $p = $target->progress;
-                $fmt = fn($v) => $target->unit === 'currency' ? '$' . number_format($v, 0) : ($target->unit === 'percent' ? number_format($v, 1) . '%' : number_format($v, 0));
+                $fmt = fn($v) => $target->unit === 'currency' ? 'PKR ' . number_format($v, 0) : ($target->unit === 'percent' ? number_format($v, 1) . '%' : number_format($v, 0));
             @endphp
             <div class="crm-card crm-card-hover p-5 flex flex-col justify-between {{ $p['is_achieved'] ? 'gam-progress-surface border-emerald-400/50' : '' }}">
                 <div>
@@ -47,7 +47,7 @@
                         <div class="min-w-0">
                             <div class="flex items-center gap-2 flex-wrap">
                                 <span class="crm-badge {{ $target->scope_type === 'team' ? 'badge-purple' : ($target->scope_type === 'role' ? 'badge-teal' : 'badge-blue') }}">
-                                    {{ $target->scope_type === 'individual' ? ($target->user?->clean_name ?? 'Individual') : ($target->scope_type === 'role' ? 'All ' . ucfirst($target->role_name) . 's' : 'Entire Team') }}
+                                    {{ $target->scope_type === 'individual' ? ($target->user?->clean_name ?? 'Individual') : ($target->scope_type === 'role' ? 'All Sales Persons' : 'Entire Team') }}
                                 </span>
                                 <span class="crm-badge badge-slate">{{ ucfirst($target->period_type) }}</span>
                             </div>
@@ -59,7 +59,7 @@
                         </span>
                     </div>
 
-                    <!-- Animated Progress Bar with Luminous Endpoint in Gamification -->
+                    <!-- Animated Progress Bar -->
                     <div class="mt-4">
                         <div class="gam-bar-track !h-2.5">
                             <div class="gam-bar-fill {{ $p['is_missed'] ? '!bg-rose-500' : '' }}"
@@ -182,8 +182,8 @@
                 <div>
                     <label class="crm-label">Target Scope</label>
                     <select name="scope_type" id="target-scope-select" onchange="toggleTargetScopeFields()" class="crm-select" required>
-                        <option value="individual">Individual User</option>
-                        <option value="role">Role (All Bookers / All Closers)</option>
+                        <option value="individual">Individual Sales Person</option>
+                        <option value="role">All Sales Persons</option>
                         <option value="team">Entire Sales Team</option>
                     </select>
                 </div>
@@ -201,8 +201,7 @@
                 <div id="scope-role-field" class="hidden">
                     <label class="crm-label">Select Role</label>
                     <select name="role_name" class="crm-select">
-                        <option value="booker">Meeting Bookers</option>
-                        <option value="closer">Closers</option>
+                        <option value="sales_person">Sales Persons</option>
                     </select>
                 </div>
             </div>
@@ -211,20 +210,9 @@
                 <div>
                     <label class="crm-label">Performance Metric</label>
                     <select name="metric" class="crm-select" required>
-                        <optgroup label="Booker Metrics">
-                            @foreach($metrics as $mKey => $mInfo)
-                                @if($mInfo['role'] === 'booker')
-                                    <option value="{{ $mKey }}">{{ $mInfo['label'] }}</option>
-                                @endif
-                            @endforeach
-                        </optgroup>
-                        <optgroup label="Closer Metrics">
-                            @foreach($metrics as $mKey => $mInfo)
-                                @if($mInfo['role'] === 'closer')
-                                    <option value="{{ $mKey }}">{{ $mInfo['label'] }}</option>
-                                @endif
-                            @endforeach
-                        </optgroup>
+                        @foreach($metrics as $mKey => $mInfo)
+                            <option value="{{ $mKey }}">{{ $mInfo['label'] }}</option>
+                        @endforeach
                     </select>
                 </div>
                 <div>

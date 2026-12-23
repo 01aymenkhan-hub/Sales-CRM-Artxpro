@@ -83,18 +83,14 @@
     </div>
 
     @if($user->hasWorkingSchedule())
-        <!-- Weekly Working Schedule (Closer & Meeting Booker) -->
+        <!-- Day-Shift Weekly Working Schedule (Sales Head & Sales Person) -->
         <div class="crm-card p-6 space-y-5">
             <div>
                 <h3 class="font-display font-bold text-base">
-                    {{ $user->isBooker() ? 'Meeting Booker' : 'Closer' }} Weekly Working Schedule ({{ $user->timezone }})
+                    {{ $user->isAdmin() ? 'Sales Head' : 'Sales Person' }} Day-Shift Working Schedule ({{ $user->timezone }})
                 </h3>
                 <p class="text-xs mt-0.5" style="color: var(--text-muted);">
-                    @if($user->isBooker())
-                        Defines shift days, working hours, break windows &amp; holidays tracked in Working Streaks and Booker Activity Schedules.
-                    @else
-                        Used live by the Booking Availability Engine to compute available Closer slots across timezones &amp; DST.
-                    @endif
+                    Used live by the Online &amp; Physical Meeting Availability Engine (Sales Head is mandatory on every meeting).
                 </p>
             </div>
 

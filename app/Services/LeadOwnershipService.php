@@ -7,18 +7,16 @@ use App\Models\Lead;
 use App\Models\LeadOwnershipHistory;
 use App\Models\Meeting;
 use App\Models\User;
-use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 
 class LeadOwnershipService
 {
     /**
-     * Check if lead has active sales activity preventing 2-month ownership expiry
+     * Check if lead has active sales activity preventing 2-month ownership expiry.
      */
     public function hasActiveSalesActivity(Lead $lead): bool
     {
-        // 1. Any active/pending follow-up or task
         $hasActiveFollowUp = FollowUp::where('lead_id', $lead->id)
             ->whereIn('status', ['pending', 'in_progress'])
             ->exists();
@@ -27,7 +25,6 @@ class LeadOwnershipService
             return true;
         }
 
-        // 2. Any scheduled or confirmed future meeting
         $hasScheduledMeeting = Meeting::where('lead_id', $lead->id)
             ->where('status', 'confirmed')
             ->where('scheduled_start_utc', '>=', now())
@@ -37,7 +34,6 @@ class LeadOwnershipService
             return true;
         }
 
-        // 3. Any active or terminal/compliance status that must NEVER be reset to 'new'
         $protectedStatuses = [
             'meeting_scheduled',
             'interested',
@@ -54,65 +50,65 @@ class LeadOwnershipService
             'deal_lost',
         ];
 
-        if (in_array($lead->status, $protectedStatuses, true)) {
-            return true;
-        }
-
-        return false;
+        return in_array($lead->status, $protectedStatuses, true);
     }
 
     /**
-     * Assign ownership of a lead to a Booker with race-safe transaction & history tracking
+     * Assign ownership of a lead to a Sales Person (or Sales Head) with race-safe transaction & history tracking.
      */
-    public function assignOwnership(Lead $lead, User $booker, string $reason = 'initial_import'): void
+    public function assignOwnership(Lead $lead, User $owner, string $reason = 'initial_import', ?User $actor = null): void
     {
-        if (!$booker->isBooker() && !$booker->isAdmin()) {
-            throw new InvalidArgumentException('Only a Booker or Admin can own a lead.');
+        if (!$owner->isSalesPerson() && !$owner->isAdmin()) {
+            throw new InvalidArgumentException('Only a Sales Person or Sales Head can own a lead.');
         }
 
-        DB::transaction(function () use ($lead, $booker, $reason) {
-            // Lock lead row
+        DB::transaction(function () use ($lead, $owner, $reason, $actor) {
             $lockedLead = Lead::where('id', $lead->id)->lockForUpdate()->first();
+            $currentOwnerId = $lockedLead->assigned_sales_person_id ?: $lockedLead->assigned_booker_id;
 
-            // End any current active ownership history
-            if ($lockedLead->assigned_booker_id && $lockedLead->assigned_booker_id !== $booker->id) {
+            if ($currentOwnerId && (int) $currentOwnerId !== (int) $owner->id) {
                 LeadOwnershipHistory::where('lead_id', $lockedLead->id)
-                    ->where('user_id', $lockedLead->assigned_booker_id)
+                    ->where('user_id', $currentOwnerId)
                     ->whereNull('ended_at')
                     ->update([
                         'ended_at' => now(),
                         'reason' => 'transferred_to_new_owner',
-                        'released_by' => auth()->id() ?? $booker->id,
+                        'released_by' => $actor?->id ?? auth()->id() ?? $owner->id,
                     ]);
             }
 
             $now = now();
-            $expiresAt = $now->copy()->addMonths(2);
+            $expiresAt = $lockedLead->client_type === Lead::CLIENT_TYPE_EXISTING
+                ? null
+                : $now->copy()->addMonths(2);
 
             $lockedLead->update([
-                'assigned_booker_id' => $booker->id,
+                'assigned_sales_person_id' => $owner->id,
+                'assigned_booker_id' => $owner->id,
+                'assigned_closer_id' => $owner->id,
+                'lead_pool_status' => 'assigned',
                 'ownership_started_at' => $now,
                 'ownership_expires_at' => $expiresAt,
             ]);
 
             LeadOwnershipHistory::create([
                 'lead_id' => $lockedLead->id,
-                'user_id' => $booker->id,
+                'user_id' => $owner->id,
                 'started_at' => $now,
                 'reason' => $reason,
             ]);
 
             AuditService::log('ownership_assigned', $lockedLead, null, [
-                'assigned_booker' => $booker->name,
+                'assigned_sales_person' => $owner->name,
                 'started_at' => $now->toDateTimeString(),
-                'expires_at' => $expiresAt->toDateTimeString(),
+                'expires_at' => $expiresAt?->toDateTimeString(),
                 'reason' => $reason,
-            ], $booker);
+            ], $actor ?? $owner);
         });
     }
 
     /**
-     * Find if a lead already exists with active ownership by another Booker (checks primary and secondary phone numbers)
+     * Find if a lead already exists with active ownership by a Sales Person.
      */
     public function findExistingActiveOwner(?string $phone, ?string $email = null): ?User
     {
@@ -122,8 +118,11 @@ class LeadOwnershipService
             return null;
         }
 
-        $lead = Lead::with('assignedBooker')
-            ->whereNotNull('assigned_booker_id')
+        $lead = Lead::with(['assignedSalesPerson', 'assignedBooker'])
+            ->where(function ($q) {
+                $q->whereNotNull('assigned_sales_person_id')
+                  ->orWhereNotNull('assigned_booker_id');
+            })
             ->where(function ($q) use ($phoneVariants, $email) {
                 if (!empty($phoneVariants)) {
                     $q->orWhereIn('phone_normalized', $phoneVariants)
@@ -134,7 +133,7 @@ class LeadOwnershipService
                 }
             })->first();
 
-        return $lead ? $lead->assignedBooker : null;
+        return $lead ? ($lead->assignedSalesPerson ?? $lead->assignedBooker) : null;
     }
 
     /**
@@ -147,20 +146,22 @@ class LeadOwnershipService
             return null;
         }
 
-        return Lead::with(['assignedBooker', 'additionalPhones'])
+        return Lead::with(['assignedSalesPerson', 'assignedBooker', 'additionalPhones'])
             ->when($excludeLeadId !== null, fn($q) => $q->where('id', '!=', $excludeLeadId))
             ->whereAnyPhoneMatches($phoneVariants)
             ->first();
     }
 
     /**
-     * Scheduled job to evaluate expired ownerships (Two-Month Rule)
+     * Scheduled job to evaluate expired ownerships (Two-Month Rule).
      * Ownership is ONLY released if NO active sales activity exists!
      */
     public function evaluateExpiredOwnerships(): int
     {
-        // Never touch terminal or compliance-locked leads (deal_won, dnc, not_interested, deal_lost)
-        $expiredLeads = Lead::whereNotNull('assigned_booker_id')
+        $expiredLeads = Lead::where(function ($q) {
+                $q->whereNotNull('assigned_sales_person_id')
+                  ->orWhereNotNull('assigned_booker_id');
+            })
             ->whereNotNull('ownership_expires_at')
             ->where('ownership_expires_at', '<=', now())
             ->whereNotIn('status', ['deal_won', 'dnc', 'not_interested', 'deal_lost'])
@@ -169,9 +170,7 @@ class LeadOwnershipService
         $releasedCount = 0;
 
         foreach ($expiredLeads as $lead) {
-            // Check if active sales activity exists
             if ($this->hasActiveSalesActivity($lead)) {
-                // RETAIN ownership: extend ownership_expires_at by 30 days while activity is ongoing
                 $lead->update([
                     'ownership_expires_at' => now()->addDays(30),
                 ]);
@@ -183,20 +182,24 @@ class LeadOwnershipService
                 continue;
             }
 
-            // Otherwise, release ownership
             DB::transaction(function () use ($lead, &$releasedCount) {
-                $previousOwnerId = $lead->assigned_booker_id;
+                $previousOwnerId = $lead->assigned_sales_person_id ?: $lead->assigned_booker_id;
 
-                LeadOwnershipHistory::where('lead_id', $lead->id)
-                    ->where('user_id', $previousOwnerId)
-                    ->whereNull('ended_at')
-                    ->update([
-                        'ended_at' => now(),
-                        'reason' => 'two_month_expiry_released',
-                    ]);
+                if ($previousOwnerId) {
+                    LeadOwnershipHistory::where('lead_id', $lead->id)
+                        ->where('user_id', $previousOwnerId)
+                        ->whereNull('ended_at')
+                        ->update([
+                            'ended_at' => now(),
+                            'reason' => 'two_month_expiry_released',
+                        ]);
+                }
 
                 $lead->update([
+                    'assigned_sales_person_id' => null,
                     'assigned_booker_id' => null,
+                    'assigned_closer_id' => null,
+                    'lead_pool_status' => 'unassigned',
                     'ownership_started_at' => null,
                     'ownership_expires_at' => null,
                     'status' => 'new',
@@ -205,7 +208,7 @@ class LeadOwnershipService
                 AuditService::log('ownership_released_two_month_expiry', $lead, [
                     'previous_owner_id' => $previousOwnerId,
                 ], [
-                    'reason' => 'Two-month ownership expired without active sales activity. Lead released to pool.'
+                    'reason' => 'Two-month ownership expired without active sales activity. Lead released to Lead Distribution Pool.',
                 ]);
 
                 $releasedCount++;

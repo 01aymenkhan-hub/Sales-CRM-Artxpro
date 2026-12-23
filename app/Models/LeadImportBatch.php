@@ -18,6 +18,8 @@ class LeadImportBatch extends Model
         'selected_sheet',
         'source_of_lead',
         'source_of_person',
+        'assignment_mode',
+        'assigned_user_ids',
         'total_rows',
         'imported_rows',
         'duplicate_rows',
@@ -31,6 +33,7 @@ class LeadImportBatch extends Model
     ];
 
     protected $casts = [
+        'assigned_user_ids' => 'array',
         'column_mapping' => 'array',
         'error_log' => 'array',
     ];

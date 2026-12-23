@@ -2,22 +2,15 @@
 
 @section('title', 'Company Leaderboard')
 @section('header_title', 'Performance Leaderboard')
-@section('header_subtitle', 'Verified CRM activity rankings — normalized role scoring across Bookers and Closers')
+@section('header_subtitle', 'Unified Sales Team Rankings based on verified revenue, won deals & meetings')
 
 @section('content')
 <div class="space-y-6 animate-fade-up">
     <!-- Board Switcher & Period Filter Bar -->
     <div class="crm-filter-panel p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <!-- 3 Board Views -->
-        <div class="inline-flex p-1 rounded-xl crm-subtle border crm-border self-start">
-            @foreach(['overall' => ['Overall Team', 'layers'], 'booker' => ['Bookers', 'calendar-check'], 'closer' => ['Closers', 'badge-dollar-sign']] as $bKey => [$bLabel, $bIcon])
-                <a href="{{ route('leaderboard.index', ['board' => $bKey, 'period' => $period, 'start_date' => request('start_date'), 'end_date' => request('end_date')]) }}"
-                   class="px-3.5 py-2 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 transition-all {{ $board === $bKey ? 'gam-tab-active' : 'hover:opacity-90' }}"
-                   style="{{ $board !== $bKey ? 'color: var(--text-secondary);' : '' }}">
-                    <i data-lucide="{{ $bIcon }}" class="w-3.5 h-3.5"></i>
-                    <span>{{ $bLabel }}</span>
-                </a>
-            @endforeach
+        <div class="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl crm-subtle border crm-border self-start text-xs font-bold" style="color: var(--text-primary);">
+            <i data-lucide="trophy" class="w-4 h-4 text-amber-500"></i>
+            <span>Day-Shift Sales Team Leaderboard</span>
         </div>
 
         <!-- Period Filters + Admin Snapshot -->
@@ -42,7 +35,7 @@
                 <form method="POST" action="{{ route('leaderboard.snapshot') }}" class="inline">
                     @csrf
                     <input type="hidden" name="period_type" value="{{ $period === 'weekly' ? 'weekly' : 'monthly' }}">
-                    <button type="submit" class="btn-secondary text-xs py-2" title="Record official snapshot & evaluate Top Booker / Top Closer awards">
+                    <button type="submit" class="btn-secondary text-xs py-2" title="Record official period snapshot">
                         <i data-lucide="camera" class="w-3.5 h-3.5 text-amber-500"></i> Capture Snapshot
                     </button>
                 </form>
@@ -62,7 +55,7 @@
         @if($myEntry)
             <div class="inline-flex items-center gap-2.5 px-3.5 py-1.5 rounded-full text-xs font-semibold gam-standing-pill">
                 <i data-lucide="user-check" class="w-3.5 h-3.5"></i>
-                <span>Your Standing: <strong>#{{ $myEntry['rank'] }}</strong> · Score {{ $myEntry['performance_score'] }}</span>
+                <span>Your Standing: <strong>#{{ $myEntry['rank'] }}</strong> · {{ $myEntry['primary_metric_value'] }}</span>
             </div>
         @endif
     </div>
@@ -109,7 +102,7 @@
 
                     <div class="mt-4 pt-4 border-t crm-border grid grid-cols-2 gap-2 text-center">
                         <div>
-                            <div class="text-[11px]" style="color: var(--text-muted);">Score</div>
+                            <div class="text-[11px]" style="color: var(--text-muted);">Index</div>
                             <div class="font-display font-extrabold text-xl gam-accent-text" data-countup="{{ $entry['performance_score'] }}">{{ $entry['performance_score'] }}</div>
                         </div>
                         <div>
@@ -156,11 +149,11 @@
                     </div>
                     <div class="text-right flex-shrink-0 pl-1">
                         <div class="font-display font-extrabold text-sm gam-accent-text whitespace-nowrap">{{ $row['performance_score'] }}</div>
-                        <div class="text-[10px]" style="color: var(--text-muted);">pts</div>
+                        <div class="text-[10px]" style="color: var(--text-muted);">index</div>
                     </div>
                 </div>
             @empty
-                <div data-load-more-empty class="p-8 text-center text-xs" style="color: var(--text-muted);">No active Bookers or Closers to rank for this period.</div>
+                <div data-load-more-empty class="p-8 text-center text-xs" style="color: var(--text-muted);">No active Sales Persons to rank for this period.</div>
             @endforelse
         </div>
 
@@ -234,7 +227,7 @@
                         </tr>
                     @empty
                         <tr>
-                            <td colspan="7" class="text-center py-10 text-sm" style="color: var(--text-muted);">No active Bookers or Closers to rank for this period.</td>
+                            <td colspan="7" class="text-center py-10 text-sm" style="color: var(--text-muted);">No active Sales Persons to rank for this period.</td>
                         </tr>
                     @endforelse
                 </tbody>

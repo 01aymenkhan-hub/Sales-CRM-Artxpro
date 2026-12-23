@@ -1,76 +1,107 @@
 @extends('layouts.app')
 
-@section('title', 'Deal Closure Requests')
-@section('header_title', 'Deal Closure Governance')
-@section('header_subtitle', 'Submitted deal packages, Admin review loop & approved official clients')
+@section('title', 'Deals & Closures')
+@section('header_title', 'Deals & Payment-Receipt Closures')
+@section('header_subtitle', 'New Client vs Existing Client Revenue Split · Upload Client Payment Receipt to Close Deal as Won')
 
 @section('content')
-<div class="space-y-6 animate-fade-up">
-    <div class="crm-card p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <form method="GET" action="{{ route('deals.index') }}" class="flex flex-wrap items-center gap-2">
-            <select name="status" onchange="this.form.submit()" class="crm-select !w-auto text-xs py-2">
+<div class="space-y-6">
+    <!-- Revenue Split & Status Cards -->
+    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div class="crm-card p-4 border-l-4 border-l-amber-500">
+            <div class="text-xs font-bold uppercase" style="color: var(--text-muted);">Awaiting Payment Receipt</div>
+            <div class="font-display font-extrabold text-2xl mt-1 text-amber-600 dark:text-amber-400">{{ $stats['awaiting_receipt'] }}</div>
+        </div>
+        <div class="crm-card p-4 border-l-4 border-l-emerald-500">
+            <div class="text-xs font-bold uppercase" style="color: var(--text-muted);">Total Deals Won</div>
+            <div class="font-display font-extrabold text-2xl mt-1 text-emerald-600 dark:text-emerald-400">{{ $stats['won_count'] }}</div>
+        </div>
+        <div class="crm-card p-4 border-l-4 border-l-[#365CF5]">
+            <div class="text-xs font-bold uppercase" style="color: var(--text-muted);">New Client Revenue</div>
+            <div class="font-display font-extrabold text-2xl mt-1 text-[#365CF5]">{{ $currency }} {{ number_format($stats['new_client_revenue'], 0) }}</div>
+        </div>
+        <div class="crm-card p-4 border-l-4 border-l-teal-500">
+            <div class="text-xs font-bold uppercase" style="color: var(--text-muted);">Existing Client Upsell Rev</div>
+            <div class="font-display font-extrabold text-2xl mt-1 text-teal-600 dark:text-teal-400">{{ $currency }} {{ number_format($stats['existing_client_revenue'], 0) }}</div>
+        </div>
+    </div>
+
+    <!-- Filters & Action -->
+    <div class="crm-card p-4 flex flex-wrap items-center justify-between gap-3">
+        <form method="GET" action="{{ route('deals.index') }}" class="flex flex-wrap items-center gap-2.5">
+            <select name="status" class="crm-select text-xs w-auto">
                 <option value="">All Statuses</option>
-                <option value="pending_admin" {{ request('status') === 'pending_admin' ? 'selected' : '' }}>Pending Admin Review</option>
-                <option value="admin_returned" {{ request('status') === 'admin_returned' ? 'selected' : '' }}>Returned with Questions</option>
-                <option value="resubmitted" {{ request('status') === 'resubmitted' ? 'selected' : '' }}>Resubmitted</option>
-                <option value="admin_approved" {{ request('status') === 'admin_approved' ? 'selected' : '' }}>Approved (Won)</option>
+                <option value="awaiting_payment_receipt" {{ request('status') === 'awaiting_payment_receipt' ? 'selected' : '' }}>Awaiting Payment Receipt</option>
+                <option value="won" {{ request('status') === 'won' ? 'selected' : '' }}>Deal Won</option>
+                <option value="admin_returned" {{ request('status') === 'admin_returned' ? 'selected' : '' }}>Returned for Revision</option>
             </select>
-            @if(request()->filled('status'))
-                <a href="{{ route('deals.index') }}" class="btn-secondary text-xs py-2">Reset</a>
-            @endif
+            <select name="client_type" class="crm-select text-xs w-auto">
+                <option value="">New &amp; Existing Clients</option>
+                <option value="new_client" {{ request('client_type') === 'new_client' ? 'selected' : '' }}>New Client</option>
+                <option value="existing_client" {{ request('client_type') === 'existing_client' ? 'selected' : '' }}>Existing Client</option>
+            </select>
+            <button type="submit" class="btn-primary text-xs py-2 px-4 cursor-pointer">Filter</button>
+            <a href="{{ route('deals.index') }}" class="btn-secondary text-xs py-2 px-3">Reset</a>
         </form>
 
-        <a href="{{ route('deals.create') }}" class="btn-purple text-xs py-2">
-            <i data-lucide="badge-dollar-sign" class="w-4 h-4"></i> Submit Deal Closure Request
+        <a href="{{ route('deals.create') }}" class="btn-success text-xs py-2 px-4">
+            <i data-lucide="plus" class="w-4 h-4"></i> Submit Deal
         </a>
     </div>
 
+    <!-- Deals Table -->
     <div class="crm-card overflow-hidden">
         <div class="overflow-x-auto">
             <table class="crm-table">
                 <thead>
                     <tr>
-                        <th>Deal & Client</th>
-                        <th>Closer</th>
-                        <th>Value</th>
-                        <th>Version</th>
+                        <th>Deal &amp; Client</th>
+                        <th>Service &amp; Model</th>
+                        <th>Client Type</th>
+                        <th>Sales Person</th>
+                        <th class="text-right">Amount</th>
                         <th>Status</th>
-                        <th>Submitted</th>
                         <th class="text-right">Action</th>
                     </tr>
                 </thead>
-                <tbody data-mobile-load-more="4">
+                <tbody>
                     @forelse($deals as $deal)
-                        @php
-                            $badge = match($deal->status) {
-                                'admin_approved' => 'badge-emerald',
-                                'pending_admin', 'resubmitted' => 'badge-amber',
-                                'admin_returned' => 'badge-rose',
-                                default => 'badge-slate',
-                            };
-                        @endphp
                         <tr>
                             <td>
-                                <a href="{{ route('deals.show', $deal->id) }}" class="font-display font-bold text-sm hover:text-[#365CF5] block">{{ $deal->deal_title }}</a>
-                                <span class="text-xs" style="color: var(--text-muted);">{{ $deal->lead?->business_name }}</span>
+                                <a href="{{ route('deals.show', $deal->id) }}" class="font-bold text-sm hover:text-[#365CF5]" style="color: var(--text-primary);">
+                                    {{ $deal->deal_title }}
+                                </a>
+                                <div class="text-xs" style="color: var(--text-muted);">{{ $deal->lead?->business_name }}</div>
                             </td>
-                            <td class="text-xs font-medium"><x-user-name :user="$deal->closer" role="closer" size="xs" /></td>
-                            <td class="font-display font-extrabold text-sm text-emerald-600 dark:text-emerald-400">
-                                {{ $deal->currency }} {{ number_format($deal->deal_amount, 2) }}
+                            <td class="text-xs">
+                                <div class="font-semibold">{{ $deal->service?->name ?? $deal->services_sold }}</div>
+                                <div style="color: var(--text-muted);">{{ $deal->delivery_type === 'recurring_retainer' ? 'Retainer' : 'Milestone Project' }}</div>
                             </td>
-                            <td><span class="crm-badge badge-slate">v{{ $deal->current_version }}</span></td>
-                            <td><span class="crm-badge {{ $badge }}">{{ ucwords(str_replace('_', ' ', $deal->status)) }}</span></td>
-                            <td class="text-xs" style="color: var(--text-muted);">{{ $deal->created_at->format('M d, Y') }}</td>
+                            <td>
+                                <span class="crm-badge {{ $deal->client_type === 'existing_client' ? 'badge-emerald' : 'badge-blue' }} text-[10px]">
+                                    {{ $deal->client_type === 'existing_client' ? 'Existing Client' : 'New Client' }}
+                                </span>
+                            </td>
+                            <td class="text-xs font-semibold">{{ $deal->salesPerson?->name ?? $deal->closer?->name }}</td>
+                            <td class="text-right font-bold">{{ $deal->currency }} {{ number_format($deal->deal_amount, 0) }}</td>
+                            <td>
+                                @if($deal->isWon())
+                                    <span class="crm-badge badge-emerald text-[10px]">✓ Deal Won</span>
+                                @elseif($deal->status === 'admin_returned')
+                                    <span class="crm-badge badge-rose text-[10px]">Returned</span>
+                                @else
+                                    <span class="crm-badge badge-amber text-[10px]">Awaiting Receipt</span>
+                                @endif
+                            </td>
                             <td class="text-right">
-                                <a href="{{ route('deals.show', $deal->id) }}" class="btn-secondary text-xs py-1 px-3">Review</a>
+                                <a href="{{ route('deals.show', $deal->id) }}" class="btn-primary text-xs py-1.5 px-3">
+                                    {{ $deal->isWon() ? 'View Deal' : 'Attach Receipt' }}
+                                </a>
                             </td>
                         </tr>
                     @empty
                         <tr>
-                            <td colspan="7" class="text-center py-12">
-                                <i data-lucide="file-check-2" class="w-10 h-10 mx-auto text-slate-300 dark:text-slate-600 mb-2"></i>
-                                <p class="text-sm font-semibold">No deal closure requests yet</p>
-                            </td>
+                            <td colspan="7" class="text-center py-10 text-sm" style="color: var(--text-muted);">No deals submitted yet.</td>
                         </tr>
                     @endforelse
                 </tbody>

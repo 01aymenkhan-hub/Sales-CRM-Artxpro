@@ -2,14 +2,16 @@
 
 namespace App\Http\Controllers;
 
+use App\Jobs\SendMeetingInvitationEmailsJob;
 use App\Models\Meeting;
 use App\Models\ReschedulingRequest;
 use App\Models\SystemSetting;
+use App\Models\User;
 use App\Services\AuditService;
-use App\Services\ClickUpService;
 use App\Services\CloserAvailabilityService;
 use App\Services\GoogleCalendarService;
 use App\Services\NotificationService;
+use App\Services\SlackService;
 use App\Services\ZoomService;
 use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
@@ -24,20 +26,21 @@ class ReschedulingController extends Controller
         protected CloserAvailabilityService $availabilityService,
         protected ZoomService $zoomService,
         protected GoogleCalendarService $googleCalendarService,
-        protected ClickUpService $clickUpService,
-        protected NotificationService $notificationService
+        protected NotificationService $notificationService,
+        protected SlackService $slackService
     ) {}
 
     public function index(): View
     {
         $user = Auth::user();
 
-        $query = ReschedulingRequest::with(['meeting.lead', 'meeting.closer', 'requestedBy', 'reviewedByUser']);
+        $query = ReschedulingRequest::with(['meeting.lead', 'meeting.salesPerson', 'meeting.salesHead', 'requestedBy', 'reviewedByUser']);
 
-        if ($user->isBooker()) {
-            $query->where('requested_by', $user->id);
-        } elseif ($user->isCloser()) {
-            $query->whereHas('meeting', fn($q) => $q->where('closer_id', $user->id));
+        if ($user->isSalesPerson()) {
+            $query->where(function ($q) use ($user) {
+                $q->where('requested_by', $user->id)
+                  ->orWhereHas('meeting', fn($mq) => $mq->where('sales_person_id', $user->id)->orWhere('closer_id', $user->id));
+            });
         }
 
         $requests = $query->orderBy('created_at', 'desc')->paginate(15);
@@ -47,7 +50,7 @@ class ReschedulingController extends Controller
     public function create(Meeting $meeting): View
     {
         $user = Auth::user();
-        if ($user->isBooker() && $meeting->booked_by_id !== $user->id) {
+        if (!$user->canAccessMeeting($meeting)) {
             abort(403);
         }
 
@@ -58,7 +61,7 @@ class ReschedulingController extends Controller
     public function store(Request $request, Meeting $meeting): RedirectResponse
     {
         $user = Auth::user();
-        if ($user->isBooker() && $meeting->booked_by_id !== $user->id) {
+        if (!$user->canAccessMeeting($meeting)) {
             abort(403);
         }
 
@@ -73,7 +76,7 @@ class ReschedulingController extends Controller
             'reason' => ['required', 'string', 'min:5'],
         ]);
 
-        $duration = $meeting->duration_minutes ?? (int)SystemSetting::get('default_meeting_duration', '60');
+        $duration = $meeting->duration_minutes ?? (int) SystemSetting::get('default_meeting_duration', '60');
         $clientTime = Carbon::parse($validated['new_date'] . ' ' . $validated['new_time'], $validated['client_timezone']);
         $startUtc = $clientTime->copy()->setTimezone('UTC');
         $endUtc = $startUtc->copy()->addMinutes($duration);
@@ -100,48 +103,28 @@ class ReschedulingController extends Controller
             'reason' => $validated['reason'],
         ], $user);
 
-        app(\App\Services\GamificationService::class)->recordEvent(
-            $user,
-            'meeting_rescheduled',
-            "meeting_rescheduled:{$rescheduleRequest->id}",
-            "Requested reschedule for meeting with " . ($meeting->lead?->business_name ?? 'Prospect'),
-            [
-                'subject_type' => ReschedulingRequest::class,
-                'subject_id' => $rescheduleRequest->id,
-                'lead_id' => $meeting->lead_id,
-            ],
-            null,
-            false
-        );
-
         return redirect()->route('meetings.show', $meeting->id)
-            ->with('success', 'Rescheduling request submitted to Admin for approval. The current meeting remains active until confirmed.');
+            ->with('success', 'Rescheduling request submitted to Sales Head for approval. The current meeting remains active until confirmed.');
     }
 
     public function show(ReschedulingRequest $reschedulingRequest): View
     {
         $user = Auth::user();
-        if ($user->isBooker() && (int) $reschedulingRequest->requested_by !== (int) $user->id) {
-            abort(403);
-        }
-        if ($user->isCloser() && (int) ($reschedulingRequest->meeting?->closer_id ?? 0) !== (int) $user->id) {
+        if (!$user->isAdmin() && !$user->canAccessMeeting($reschedulingRequest->meeting) && (int) $reschedulingRequest->requested_by !== (int) $user->id) {
             abort(403);
         }
 
-        $reschedulingRequest->load(['meeting.lead', 'meeting.closer', 'requestedBy', 'reviewedByUser']);
+        $reschedulingRequest->load(['meeting.lead', 'meeting.salesPerson', 'meeting.salesHead', 'requestedBy', 'reviewedByUser']);
         $timezones = \DateTimeZone::listIdentifiers();
 
         return view('rescheduling.show', compact('reschedulingRequest', 'timezones'));
     }
 
-    /**
-     * Admin reviews rescheduling request: Approve, Decline, or Suggest Alternative
-     */
     public function review(Request $request, ReschedulingRequest $reschedulingRequest): RedirectResponse
     {
         $user = Auth::user();
         if (!$user->isAdmin()) {
-            abort(403, 'Only Admin / Sales Head can review rescheduling requests.');
+            abort(403, 'Only Sales Head can review rescheduling requests.');
         }
 
         $validated = $request->validate([
@@ -171,16 +154,21 @@ class ReschedulingController extends Controller
                     return 'This rescheduling request has already been processed.';
                 }
 
-                $assignee = $meeting->closer ?: $meeting->salesHead;
-                if ($assignee) {
-                    \App\Models\User::whereKey($assignee->id)->lockForUpdate()->first();
-                    $conflictMsg = $this->availabilityService->hasHardSchedulingConflict($assignee, $lockedReq->requested_start_utc, $lockedReq->requested_end_utc, $meeting->id);
+                // Check conflicts for BOTH mandatory Sales Head and Sales Person
+                $participants = collect([$meeting->salesHead, $meeting->salesPerson ?? $meeting->closer])->filter()->unique('id');
+                foreach ($participants as $participant) {
+                    User::whereKey($participant->id)->lockForUpdate()->first();
+                    $conflictMsg = $this->availabilityService->hasHardSchedulingConflict(
+                        $participant,
+                        $lockedReq->requested_start_utc,
+                        $lockedReq->requested_end_utc,
+                        $meeting->id
+                    );
                     if ($conflictMsg !== null) {
                         return 'Cannot approve: ' . $conflictMsg;
                     }
                 }
 
-                // Cancel old reminders
                 $this->notificationService->cancelMeetingReminders($meeting);
 
                 $meeting->update([
@@ -194,7 +182,7 @@ class ReschedulingController extends Controller
                     'status' => 'admin_approved',
                     'reviewed_by' => $user->id,
                     'reviewed_at' => now(),
-                    'admin_response_notes' => 'Approved by Admin.',
+                    'admin_response_notes' => 'Approved by Sales Head.',
                 ]);
 
                 AuditService::log('reschedule_approved', $lockedReq, null, [
@@ -212,18 +200,16 @@ class ReschedulingController extends Controller
             $meeting->refresh();
             $reschedulingRequest->refresh();
 
-            // Resync Zoom, Google Calendar, ClickUp, and schedule new reminders
-            $this->zoomService->createMeeting($meeting);
+            if ($meeting->isOnline()) {
+                $this->zoomService->createMeeting($meeting);
+            }
             $this->googleCalendarService->syncMeeting($meeting);
-            $this->clickUpService->dispatchEvent('meeting_rescheduled', $meeting, [
-                'notes' => 'Rescheduled & approved by Admin. Reason: ' . $reschedulingRequest->reason,
-            ]);
             $this->notificationService->scheduleMeetingReminders($meeting);
-
-            // Notify Booker and Closer
             $this->notificationService->notifyRescheduleDecision($reschedulingRequest, 'approved', $user);
+            $this->slackService->notifyMeetingScheduled($meeting);
+            SendMeetingInvitationEmailsJob::dispatch($meeting->id);
 
-            return redirect()->route('rescheduling.show', $reschedulingRequest->id)->with('success', 'Rescheduling request approved. Meeting updated.');
+            return redirect()->route('rescheduling.show', $reschedulingRequest->id)->with('success', 'Rescheduling request approved. Meeting updated and attendees notified.');
         } elseif ($action === 'decline') {
             $declined = DB::transaction(function () use ($reschedulingRequest, $user, $validated) {
                 $lockedReq = ReschedulingRequest::whereKey($reschedulingRequest->id)->lockForUpdate()->firstOrFail();
@@ -254,7 +240,6 @@ class ReschedulingController extends Controller
 
             return redirect()->route('rescheduling.show', $reschedulingRequest->id)->with('info', 'Rescheduling request declined.');
         } else {
-            // Suggest Alternative
             $duration = $meeting->duration_minutes ?? 60;
             $altClientTime = Carbon::parse($validated['alt_date'] . ' ' . $validated['alt_time'], $validated['alt_timezone']);
             $altStartUtc = $altClientTime->copy()->setTimezone('UTC');
@@ -294,13 +279,10 @@ class ReschedulingController extends Controller
             $reschedulingRequest->refresh();
             $this->notificationService->notifyRescheduleDecision($reschedulingRequest, 'alternative_suggested', $user, $validated['admin_notes']);
 
-            return redirect()->route('rescheduling.show', $reschedulingRequest->id)->with('info', 'Alternative time suggested to Booker.');
+            return redirect()->route('rescheduling.show', $reschedulingRequest->id)->with('info', 'Alternative time suggested to Sales Person.');
         }
     }
 
-    /**
-     * Booker (or Admin) responds to Admin's suggested alternative
-     */
     public function respondAlternative(Request $request, ReschedulingRequest $reschedulingRequest): RedirectResponse
     {
         $user = Auth::user();
@@ -329,10 +311,15 @@ class ReschedulingController extends Controller
                     return 'This alternative suggestion is no longer pending.';
                 }
 
-                $assignee = $meeting->closer ?: $meeting->salesHead;
-                if ($assignee) {
-                    \App\Models\User::whereKey($assignee->id)->lockForUpdate()->first();
-                    $conflictMsg = $this->availabilityService->hasHardSchedulingConflict($assignee, $lockedReq->admin_suggested_start_utc, $lockedReq->admin_suggested_end_utc, $meeting->id);
+                $participants = collect([$meeting->salesHead, $meeting->salesPerson ?? $meeting->closer])->filter()->unique('id');
+                foreach ($participants as $participant) {
+                    User::whereKey($participant->id)->lockForUpdate()->first();
+                    $conflictMsg = $this->availabilityService->hasHardSchedulingConflict(
+                        $participant,
+                        $lockedReq->admin_suggested_start_utc,
+                        $lockedReq->admin_suggested_end_utc,
+                        $meeting->id
+                    );
                     if ($conflictMsg !== null) {
                         return 'Cannot accept: ' . $conflictMsg;
                     }
@@ -359,13 +346,14 @@ class ReschedulingController extends Controller
             $meeting->refresh();
             $reschedulingRequest->refresh();
 
-            $this->zoomService->createMeeting($meeting);
+            if ($meeting->isOnline()) {
+                $this->zoomService->createMeeting($meeting);
+            }
             $this->googleCalendarService->syncMeeting($meeting);
-            $this->clickUpService->dispatchEvent('meeting_rescheduled', $meeting, [
-                'notes' => 'Alternative time accepted by Booker.',
-            ]);
             $this->notificationService->scheduleMeetingReminders($meeting);
             $this->notificationService->notifyRescheduleDecision($reschedulingRequest, 'alternative_accepted', $user);
+            $this->slackService->notifyMeetingScheduled($meeting);
+            SendMeetingInvitationEmailsJob::dispatch($meeting->id);
 
             return redirect()->route('meetings.show', $meeting->id)->with('success', 'Alternative time accepted. Meeting confirmed.');
         } else {

@@ -13,18 +13,24 @@ class Meeting extends Model
 {
     use HasFactory;
 
-    public const QUALIFICATION_PENDING_REVIEW = 'pending_review';
-    public const QUALIFICATION_QUALIFIED = 'qualified';
-    public const QUALIFICATION_DISQUALIFICATION_PENDING = 'disqualification_pending_admin';
-    public const QUALIFICATION_DISQUALIFIED = 'disqualified';
+    public const MODE_ONLINE = 'online';
+    public const MODE_PHYSICAL = 'physical';
 
     protected $fillable = [
         'lead_id',
         'booked_by_id',
+        'sales_person_id',
         'closer_id',
         'sales_head_id',
         'assigned_to_sales_head',
         'title',
+        'meeting_mode',
+        'location_address',
+        'location_place_id',
+        'location_lat',
+        'location_lng',
+        'location_maps_url',
+        'location_details',
         'agenda',
         'notes',
         'scheduled_start_utc',
@@ -33,16 +39,6 @@ class Meeting extends Model
         'client_timezone',
         'closer_timezone',
         'status',
-        'qualification_status',
-        'qualification_reviewed_by',
-        'qualification_reviewed_at',
-        'disqualification_reason',
-        'disqualification_requested_by',
-        'disqualification_requested_at',
-        'qualification_admin_decision',
-        'qualification_admin_notes',
-        'qualification_admin_by',
-        'qualification_admin_at',
         'call_recording_url',
         'call_transcript',
         'is_first_meeting',
@@ -56,6 +52,7 @@ class Meeting extends Model
         'google_event_id_booker',
         'google_sync_status',
         'google_sync_error',
+        'client_email_sent_at',
         'cancellation_reason',
         'cancelled_by',
     ];
@@ -67,90 +64,78 @@ class Meeting extends Model
     protected $casts = [
         'scheduled_start_utc' => 'datetime',
         'scheduled_end_utc' => 'datetime',
-        'qualification_reviewed_at' => 'datetime',
-        'disqualification_requested_at' => 'datetime',
-        'qualification_admin_at' => 'datetime',
+        'client_email_sent_at' => 'datetime',
         'is_first_meeting' => 'boolean',
         'assigned_to_sales_head' => 'boolean',
         'duration_minutes' => 'integer',
+        'location_lat' => 'float',
+        'location_lng' => 'float',
     ];
 
+    protected static function booted(): void
+    {
+        static::saving(function (Meeting $meeting) {
+            if ($meeting->sales_person_id && !$meeting->closer_id) {
+                $meeting->closer_id = $meeting->sales_person_id;
+            } elseif ($meeting->closer_id && !$meeting->sales_person_id) {
+                $meeting->sales_person_id = $meeting->closer_id;
+            }
+            if (empty($meeting->meeting_mode)) {
+                $meeting->meeting_mode = self::MODE_ONLINE;
+            }
+        });
+    }
+
     /**
-     * Scope: only bookings that are NOT cancelled AND confirmed Qualified count toward Booker targets, progress, leaderboard & achievements.
+     * Qualification review is removed — every non-cancelled meeting counts directly!
      */
-    public function scopeCountsForBookerProgress($query)
+    public function scopeActiveMeetings($query)
     {
-        return $query->where('status', '!=', 'cancelled')
-            ->where('qualification_status', self::QUALIFICATION_QUALIFIED);
+        return $query->where('status', '!=', 'cancelled');
     }
 
-    public function isPendingQualificationReview(): bool
+    public function isOnline(): bool
     {
-        return $this->qualification_status === self::QUALIFICATION_PENDING_REVIEW;
+        return ($this->meeting_mode ?: self::MODE_ONLINE) === self::MODE_ONLINE;
     }
 
-    public function isQualified(): bool
+    public function isPhysical(): bool
     {
-        return $this->qualification_status === self::QUALIFICATION_QUALIFIED;
+        return $this->meeting_mode === self::MODE_PHYSICAL;
     }
 
-    public function isDisqualificationPendingAdmin(): bool
+    public function getEffectiveMapsUrlAttribute(): ?string
     {
-        return $this->qualification_status === self::QUALIFICATION_DISQUALIFICATION_PENDING;
-    }
-
-    public function isDisqualified(): bool
-    {
-        return $this->qualification_status === self::QUALIFICATION_DISQUALIFIED;
-    }
-
-    public function getQualificationLabelAttribute(): string
-    {
-        return match ($this->qualification_status) {
-            self::QUALIFICATION_PENDING_REVIEW => 'Pending Closer Review',
-            self::QUALIFICATION_QUALIFIED => 'Qualified',
-            self::QUALIFICATION_DISQUALIFICATION_PENDING => 'Disqualification Pending Admin',
-            self::QUALIFICATION_DISQUALIFIED => 'Disqualified',
-            default => ucwords(str_replace('_', ' ', (string) $this->qualification_status)),
-        };
-    }
-
-    public function getQualificationBadgeClassAttribute(): string
-    {
-        return match ($this->qualification_status) {
-            self::QUALIFICATION_PENDING_REVIEW => 'badge-amber',
-            self::QUALIFICATION_QUALIFIED => 'badge-emerald',
-            self::QUALIFICATION_DISQUALIFICATION_PENDING => 'badge-rose',
-            self::QUALIFICATION_DISQUALIFIED => 'badge-rose',
-            default => 'badge-slate',
-        };
+        if (!empty($this->location_maps_url)) {
+            return $this->location_maps_url;
+        }
+        if ($this->location_lat !== null && $this->location_lng !== null) {
+            $url = 'https://www.google.com/maps/search/?api=1&query=' . urlencode($this->location_lat . ',' . $this->location_lng);
+            if (!empty($this->location_place_id)) {
+                $url .= '&query_place_id=' . urlencode($this->location_place_id);
+            }
+            return $url;
+        }
+        if (!empty($this->location_address)) {
+            return 'https://www.google.com/maps/search/?api=1&query=' . urlencode($this->location_address);
+        }
+        return null;
     }
 
     public function getAssigneeDisplayNameAttribute(): string
     {
-        if ($this->assigned_to_sales_head || !$this->closer_id) {
-            return User::stripRoleSuffix($this->salesHead?->name ?? 'Sales Head') ?: 'Sales Head';
+        if ($this->salesPerson) {
+            return $this->salesPerson->clean_name;
         }
-
-        return User::stripRoleSuffix($this->closer?->name ?? 'Unassigned') ?: 'Unassigned';
+        if ($this->salesHead) {
+            return $this->salesHead->clean_name;
+        }
+        return 'Sales Team';
     }
 
-    public function getAssigneeRoleAttribute(): string
-    {
-        if ($this->assigned_to_sales_head || !$this->closer_id) {
-            return 'admin';
-        }
-
-        return 'closer';
-    }
-
-    /**
-     * Return join URL ONLY for CRM staff permitted to join (assigned Closer or Admin / Sales Head).
-     * Never exposes join links to Bookers or unassigned Closers.
-     */
     public function joinUrlFor(?User $user): ?string
     {
-        if (!$user || !$user->canJoinMeeting($this)) {
+        if (!$this->isOnline() || !$user || !$user->canJoinMeeting($this)) {
             return null;
         }
 
@@ -167,9 +152,15 @@ class Meeting extends Model
         return $this->belongsTo(User::class, 'booked_by_id');
     }
 
+    public function salesPerson(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'sales_person_id');
+    }
+
+    // Compatibility alias
     public function closer(): BelongsTo
     {
-        return $this->belongsTo(User::class, 'closer_id');
+        return $this->belongsTo(User::class, 'sales_person_id');
     }
 
     public function salesHead(): BelongsTo
@@ -182,19 +173,9 @@ class Meeting extends Model
         return $this->belongsTo(User::class, 'cancelled_by');
     }
 
-    public function qualificationReviewedByUser(): BelongsTo
+    public function invitees(): HasMany
     {
-        return $this->belongsTo(User::class, 'qualification_reviewed_by');
-    }
-
-    public function disqualificationRequestedByUser(): BelongsTo
-    {
-        return $this->belongsTo(User::class, 'disqualification_requested_by');
-    }
-
-    public function qualificationAdminByUser(): BelongsTo
-    {
-        return $this->belongsTo(User::class, 'qualification_admin_by');
+        return $this->hasMany(MeetingInvitee::class)->orderBy('id');
     }
 
     public function attendance(): HasOne
@@ -225,5 +206,25 @@ class Meeting extends Model
     public function getLocalEnd(string $timezone): Carbon
     {
         return $this->scheduled_end_utc->copy()->setTimezone($timezone);
+    }
+
+    public static function buildGoogleMapsUrl(?string $address, ?string $placeId = null, ?float $lat = null, ?float $lng = null): ?string
+    {
+        if ($lat !== null && $lng !== null) {
+            $url = 'https://www.google.com/maps/search/?api=1&query=' . rawurlencode($lat . ',' . $lng);
+            if ($placeId) {
+                $url .= '&query_place_id=' . rawurlencode($placeId);
+            }
+            return $url;
+        }
+        $addr = trim((string) $address);
+        if ($addr === '') {
+            return null;
+        }
+        $url = 'https://www.google.com/maps/search/?api=1&query=' . rawurlencode($addr);
+        if ($placeId) {
+            $url .= '&query_place_id=' . rawurlencode($placeId);
+        }
+        return $url;
     }
 }

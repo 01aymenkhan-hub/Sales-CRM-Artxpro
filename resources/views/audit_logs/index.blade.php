@@ -2,7 +2,7 @@
 
 @section('title', 'Activity & Audit Logs')
 @section('header_title', 'Team & Admin Activity Logs')
-@section('header_subtitle', 'Complete chronological record of every Booker, Closer, and Admin activity across the CRM')
+@section('header_subtitle', 'Complete chronological record of every Sales Head and Sales Person activity across the CRM')
 
 @section('content')
 <div class="space-y-6 animate-fade-up">
@@ -32,28 +32,28 @@
             <div class="text-[11px] mt-0.5" style="color: var(--text-muted);">{{ number_format($stats['admins']) }} total admin events</div>
         </a>
 
-        <a href="{{ route('audit_logs.index', ['role' => 'booker']) }}"
-           class="crm-card p-4 transition hover:border-emerald-500/50 {{ $activeRoleTab === 'booker' ? 'ring-2 ring-emerald-500/30 border-emerald-500' : '' }}">
+        <a href="{{ route('audit_logs.index', ['role' => 'sales_person']) }}"
+           class="crm-card p-4 transition hover:border-emerald-500/50 {{ $activeRoleTab === 'sales_person' ? 'ring-2 ring-emerald-500/30 border-emerald-500' : '' }}">
             <div class="flex items-center justify-between">
-                <span class="text-[11px] font-bold uppercase tracking-wider" style="color: var(--text-muted);">Booker Activities</span>
+                <span class="text-[11px] font-bold uppercase tracking-wider" style="color: var(--text-muted);">Sales Person Activities</span>
                 <span class="w-8 h-8 rounded-xl bg-emerald-500/12 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
                     <i data-lucide="phone-call" class="w-4 h-4"></i>
                 </span>
             </div>
-            <div class="font-display font-extrabold text-2xl mt-2 text-emerald-600 dark:text-emerald-400">{{ number_format($stats['bookers']) }}</div>
-            <div class="text-[11px] mt-0.5" style="color: var(--text-muted);">Leads, calls, imports &amp; bookings</div>
+            <div class="font-display font-extrabold text-2xl mt-2 text-emerald-600 dark:text-emerald-400">{{ number_format($stats['sales_persons']) }}</div>
+            <div class="text-[11px] mt-0.5" style="color: var(--text-muted);">Leads, WhatsApp, meetings, deals &amp; projects</div>
         </a>
 
-        <a href="{{ route('audit_logs.index', ['role' => 'closer']) }}"
-           class="crm-card p-4 transition hover:border-purple-500/50 {{ $activeRoleTab === 'closer' ? 'ring-2 ring-purple-500/30 border-purple-500' : '' }}">
+        <a href="{{ route('audit_logs.index', ['role' => 'system']) }}"
+           class="crm-card p-4 transition hover:border-purple-500/50 {{ $activeRoleTab === 'system' ? 'ring-2 ring-purple-500/30 border-purple-500' : '' }}">
             <div class="flex items-center justify-between">
-                <span class="text-[11px] font-bold uppercase tracking-wider" style="color: var(--text-muted);">Closer Activities</span>
+                <span class="text-[11px] font-bold uppercase tracking-wider" style="color: var(--text-muted);">System / Webhooks</span>
                 <span class="w-8 h-8 rounded-xl bg-purple-500/12 text-purple-600 dark:text-purple-400 flex items-center justify-center">
-                    <i data-lucide="briefcase" class="w-4 h-4"></i>
+                    <i data-lucide="cpu" class="w-4 h-4"></i>
                 </span>
             </div>
-            <div class="font-display font-extrabold text-2xl mt-2 text-purple-600 dark:text-purple-400">{{ number_format($stats['closers']) }}</div>
-            <div class="text-[11px] mt-0.5" style="color: var(--text-muted);">Meetings, pipeline &amp; deal closures</div>
+            <div class="font-display font-extrabold text-2xl mt-2 text-purple-600 dark:text-purple-400">{{ number_format($stats['system']) }}</div>
+            <div class="text-[11px] mt-0.5" style="color: var(--text-muted);">Automated EOD jobs, Ad &amp; WhatsApp webhooks</div>
         </a>
     </div>
 
@@ -64,10 +64,9 @@
                 @php
                     $tabs = [
                         'all' => ['All Logs', $stats['total']],
-                        'my_activity' => ['My Activity (Admin)', $stats['my_admin']],
-                        'admin' => ['All Admins', $stats['admins']],
-                        'booker' => ['Bookers', $stats['bookers']],
-                        'closer' => ['Closers', $stats['closers']],
+                        'my_activity' => ['My Activity (Sales Head)', $stats['my_admin']],
+                        'admin' => ['Sales Head', $stats['admins']],
+                        'sales_person' => ['Sales Persons', $stats['sales_persons']],
                         'system' => ['System', $stats['system']],
                     ];
                 @endphp
@@ -165,8 +164,7 @@
                             $roleName = $log->user?->role?->name;
                             $roleBadgeClass = match($roleName) {
                                 'admin' => 'badge-blue',
-                                'booker' => 'badge-emerald',
-                                'closer' => 'badge-purple',
+                                'sales_person' => 'badge-emerald',
                                 default => 'badge-slate',
                             };
                             $isCurrentAdmin = $log->user_id && (int) $log->user_id === (int) auth()->id();
@@ -189,7 +187,7 @@
                                     </div>
                                     <div class="mt-0.5">
                                         <span class="crm-badge {{ $roleBadgeClass }} !text-[10px] !py-0 !px-1.5">
-                                            {{ $roleName === 'admin' ? 'Admin / Sales Head' : ucfirst($roleName ?? 'User') }}
+                                            {{ $roleName === 'admin' ? 'Sales Head' : ($roleName === 'sales_person' ? 'Sales Person' : ucfirst($roleName ?? 'User')) }}
                                         </span>
                                     </div>
                                 @else

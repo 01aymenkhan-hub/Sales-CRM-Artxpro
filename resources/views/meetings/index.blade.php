@@ -1,86 +1,42 @@
 @extends('layouts.app')
 
-@section('title', 'Meetings & Consultations')
-@section('header_title', 'Meetings & Consultations')
-@section('header_subtitle', 'Joint Closer + Sales Head consultations with Zoom automation & attendance logs')
+@section('title', 'Meetings (Online & Physical)')
+@section('header_title', 'Meetings — Online (Zoom) & Physical')
+@section('header_subtitle', 'All meetings include Sales Head · Track locations, Zoom links, invitees & outcomes')
 
 @section('content')
-<div class="space-y-6 animate-fade-up">
-    <!-- Qualification Summary Pills Strip -->
-    @if(!empty($qualificationSummary))
-        <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <a href="{{ route('meetings.index', ['qualification_status' => \App\Models\Meeting::QUALIFICATION_QUALIFIED]) }}"
-               class="crm-card p-3.5 hover:border-emerald-400 transition flex items-center justify-between gap-2 {{ request('qualification_status') === \App\Models\Meeting::QUALIFICATION_QUALIFIED ? 'border-emerald-500 ring-1 ring-emerald-500/30' : '' }}">
-                <div>
-                    <span class="text-[10px] font-bold uppercase tracking-wider block" style="color: var(--text-muted);">Qualified (Counted)</span>
-                    <span class="font-display font-extrabold text-xl text-emerald-600 dark:text-emerald-400">{{ $qualificationSummary['qualified'] ?? 0 }}</span>
-                </div>
-                <i data-lucide="shield-check" class="w-5 h-5 text-emerald-500"></i>
-            </a>
-            <a href="{{ route('meetings.index', ['qualification_status' => \App\Models\Meeting::QUALIFICATION_PENDING_REVIEW]) }}"
-               class="crm-card p-3.5 hover:border-amber-400 transition flex items-center justify-between gap-2 {{ request('qualification_status') === \App\Models\Meeting::QUALIFICATION_PENDING_REVIEW ? 'border-amber-500 ring-1 ring-amber-500/30' : '' }}">
-                <div>
-                    <span class="text-[10px] font-bold uppercase tracking-wider block" style="color: var(--text-muted);">Pending Closer Review</span>
-                    <span class="font-display font-extrabold text-xl text-amber-600 dark:text-amber-400">{{ $qualificationSummary['pending_review'] ?? 0 }}</span>
-                </div>
-                <i data-lucide="hourglass" class="w-5 h-5 text-amber-500"></i>
-            </a>
-            <a href="{{ route('meetings.index', ['qualification_status' => \App\Models\Meeting::QUALIFICATION_DISQUALIFICATION_PENDING]) }}"
-               class="crm-card p-3.5 hover:border-rose-400 transition flex items-center justify-between gap-2 {{ request('qualification_status') === \App\Models\Meeting::QUALIFICATION_DISQUALIFICATION_PENDING ? 'border-rose-500 ring-1 ring-rose-500/30' : '' }}">
-                <div>
-                    <span class="text-[10px] font-bold uppercase tracking-wider block" style="color: var(--text-muted);">Pending Admin (URGENT)</span>
-                    <span class="font-display font-extrabold text-xl text-rose-600 dark:text-rose-400">{{ $qualificationSummary['pending_admin'] ?? 0 }}</span>
-                </div>
-                <i data-lucide="shield-alert" class="w-5 h-5 text-rose-500"></i>
-            </a>
-            <a href="{{ route('meetings.index', ['qualification_status' => \App\Models\Meeting::QUALIFICATION_DISQUALIFIED]) }}"
-               class="crm-card p-3.5 hover:border-slate-400 transition flex items-center justify-between gap-2 {{ request('qualification_status') === \App\Models\Meeting::QUALIFICATION_DISQUALIFIED ? 'border-slate-500 ring-1 ring-slate-500/30' : '' }}">
-                <div>
-                    <span class="text-[10px] font-bold uppercase tracking-wider block" style="color: var(--text-muted);">Disqualified</span>
-                    <span class="font-display font-extrabold text-xl" style="color: var(--text-secondary);">{{ $qualificationSummary['disqualified'] ?? 0 }}</span>
-                </div>
-                <i data-lucide="x-octagon" class="w-5 h-5 text-slate-400"></i>
-            </a>
-        </div>
-    @endif
+<div class="space-y-6">
+    <!-- Mode Summary Strip -->
+    <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div class="crm-card p-4"><div class="text-xs font-bold uppercase" style="color: var(--text-muted);">Total Meetings</div><div class="font-display font-extrabold text-2xl mt-1">{{ $modeSummary['total'] }}</div></div>
+        <div class="crm-card p-4 border-l-4 border-l-[#365CF5]"><div class="text-xs font-bold uppercase text-[#365CF5]">Online (Zoom)</div><div class="font-display font-extrabold text-2xl mt-1">{{ $modeSummary['online'] }}</div></div>
+        <div class="crm-card p-4 border-l-4 border-l-amber-500"><div class="text-xs font-bold uppercase text-amber-600">Physical (In-Person)</div><div class="font-display font-extrabold text-2xl mt-1">{{ $modeSummary['physical'] }}</div></div>
+        <div class="crm-card p-4 border-l-4 border-l-emerald-500"><div class="text-xs font-bold uppercase text-emerald-600">Upcoming Confirmed</div><div class="font-display font-extrabold text-2xl mt-1">{{ $modeSummary['upcoming'] }}</div></div>
+    </div>
 
-    <!-- Filter & Action Bar -->
-    <div class="crm-filter-panel p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+    <!-- Filter Bar -->
+    <div class="crm-card p-4 flex flex-wrap items-center justify-between gap-3">
         <form method="GET" action="{{ route('meetings.index') }}" class="flex flex-wrap items-center gap-2.5 flex-1">
-            <select name="status" class="crm-select !w-auto text-xs py-2">
+            <input type="text" name="search" value="{{ request('search') }}" placeholder="Search company, location, client..." class="crm-input text-xs w-full sm:w-64">
+            <select name="meeting_mode" class="crm-select text-xs w-auto">
+                <option value="">All Modes</option>
+                <option value="online" {{ request('meeting_mode') === 'online' ? 'selected' : '' }}>Online (Zoom)</option>
+                <option value="physical" {{ request('meeting_mode') === 'physical' ? 'selected' : '' }}>Physical</option>
+            </select>
+            <select name="status" class="crm-select text-xs w-auto">
                 <option value="">All Statuses</option>
                 <option value="confirmed" {{ request('status') === 'confirmed' ? 'selected' : '' }}>Confirmed</option>
                 <option value="completed" {{ request('status') === 'completed' ? 'selected' : '' }}>Completed</option>
+                <option value="rescheduled" {{ request('status') === 'rescheduled' ? 'selected' : '' }}>Rescheduled</option>
                 <option value="cancelled" {{ request('status') === 'cancelled' ? 'selected' : '' }}>Cancelled</option>
             </select>
-            <select name="qualification_status" class="crm-select !w-auto text-xs py-2">
-                <option value="">All Qualification Statuses</option>
-                <option value="{{ \App\Models\Meeting::QUALIFICATION_PENDING_REVIEW }}" {{ request('qualification_status') === \App\Models\Meeting::QUALIFICATION_PENDING_REVIEW ? 'selected' : '' }}>Pending Closer Review</option>
-                <option value="{{ \App\Models\Meeting::QUALIFICATION_QUALIFIED }}" {{ request('qualification_status') === \App\Models\Meeting::QUALIFICATION_QUALIFIED ? 'selected' : '' }}>Qualified</option>
-                <option value="{{ \App\Models\Meeting::QUALIFICATION_DISQUALIFICATION_PENDING }}" {{ request('qualification_status') === \App\Models\Meeting::QUALIFICATION_DISQUALIFICATION_PENDING ? 'selected' : '' }}>Disqualification Pending Admin</option>
-                <option value="{{ \App\Models\Meeting::QUALIFICATION_DISQUALIFIED }}" {{ request('qualification_status') === \App\Models\Meeting::QUALIFICATION_DISQUALIFIED ? 'selected' : '' }}>Disqualified</option>
-            </select>
-            <input type="date" name="date" value="{{ request('date') }}" class="crm-input !w-auto text-xs py-1.5">
-            <button type="submit" class="btn-primary text-xs py-2">Filter</button>
-            @if(request()->anyFilled(['status', 'qualification_status', 'date', 'closer_id']))
-                <a href="{{ route('meetings.index') }}" class="btn-secondary text-xs py-2">Reset</a>
-            @endif
+            <button type="submit" class="btn-primary text-xs py-2 px-4 cursor-pointer">Filter</button>
+            <a href="{{ route('meetings.index') }}" class="btn-secondary text-xs py-2 px-3">Reset</a>
         </form>
 
-        <div class="flex flex-wrap items-center gap-2">
-            <a href="{{ route('meetings.qualifications.index') }}" class="btn-secondary text-xs py-2">
-                <i data-lucide="shield-check" class="w-4 h-4 text-emerald-500"></i>
-                {{ auth()->user()->isBooker() ? 'Booking Status' : 'Qualification Queue' }}
-            </a>
-            <a href="{{ route('calendar.index') }}" class="btn-secondary text-xs py-2">
-                <i data-lucide="calendar-days" class="w-4 h-4 text-[#365CF5]"></i> Calendar View
-            </a>
-            @if(!auth()->user()->isCloser())
-                <a href="{{ route('meetings.create') }}" class="btn-primary text-xs py-2">
-                    <i data-lucide="calendar-plus" class="w-4 h-4"></i> Book First Meeting
-                </a>
-            @endif
-        </div>
+        <a href="{{ route('meetings.create') }}" class="btn-primary text-xs py-2 px-4">
+            <i data-lucide="calendar-plus" class="w-4 h-4"></i> Book Meeting
+        </a>
     </div>
 
     <!-- Meetings Table -->
@@ -89,87 +45,71 @@
             <table class="crm-table">
                 <thead>
                     <tr>
-                        <th>Meeting & Client</th>
-                        <th>Type</th>
-                        <th>Scheduled Time</th>
-                        <th>Booked By</th>
-                        <th>Attendees (Closer & Head)</th>
-                        <th>Status & Outcome</th>
-                        <th class="text-right">Actions</th>
+                        <th>Meeting &amp; Client</th>
+                        <th>Mode &amp; Location / Link</th>
+                        <th>Date &amp; Time (PKT)</th>
+                        <th>Participants</th>
+                        <th>Status / Outcome</th>
+                        <th class="text-right">Action</th>
                     </tr>
                 </thead>
-                <tbody data-mobile-load-more="4">
-                    @forelse($meetings as $m)
-                        @php
-                            $viewerTz = auth()->user()->timezone ?: 'UTC';
-                            $clientTz = $m->client_timezone ?: 'UTC';
-                            $closerTz = $m->closer_timezone ?: ($m->closer?->timezone ?: 'UTC');
-                        @endphp
+                <tbody>
+                    @forelse($meetings as $meeting)
                         <tr>
                             <td>
-                                <a href="{{ route('meetings.show', $m->id) }}" class="font-display font-bold text-sm hover:text-[#365CF5] block">{{ $m->lead?->business_name }}</a>
-                                <span class="text-xs" style="color: var(--text-muted);">{{ $m->title }}</span>
+                                <a href="{{ route('meetings.show', $meeting->id) }}" class="font-bold text-sm hover:text-[#365CF5]" style="color: var(--text-primary);">
+                                    {{ $meeting->title }}
+                                </a>
+                                <div class="text-xs" style="color: var(--text-muted);">
+                                    {{ $meeting->lead?->business_name }} · {{ $meeting->lead?->client_name }}
+                                </div>
                             </td>
                             <td>
-                                <span class="crm-badge {{ $m->is_first_meeting ? 'badge-blue' : 'badge-purple' }}">
-                                    {{ $m->is_first_meeting ? 'First Meeting' : 'Follow-up' }}
-                                </span>
-                            </td>
-                            <td>
-                                <div class="font-semibold text-xs text-[#365CF5] dark:text-blue-400">
-                                    Your Time: {{ \App\Support\TimezoneHelper::formatRange($m->scheduled_start_utc, $m->scheduled_end_utc, $viewerTz) }}
-                                </div>
-                                <div class="text-[11px]" style="color: var(--text-muted);">
-                                    {{ \App\Support\TimezoneHelper::friendlyName($viewerTz) }} · {{ $m->duration_minutes }}m
-                                </div>
-                                <div class="text-[11px] mt-1 space-y-0.5" style="color: var(--text-secondary);">
-                                    <div>Client ({{ $clientTz }}): <strong>{{ $m->getLocalStart($clientTz)->format('M d, g:i A T') }}</strong></div>
-                                    @if($closerTz !== $clientTz)
-                                        <div>Closer ({{ $closerTz }}): <strong>{{ $m->getLocalStart($closerTz)->format('M d, g:i A T') }}</strong></div>
+                                @if($meeting->meeting_mode === 'physical')
+                                    <span class="crm-badge badge-amber text-[10px]">Physical</span>
+                                    <div class="text-xs mt-1 truncate max-w-[220px]" style="color: var(--text-primary);">{{ $meeting->location_address }}</div>
+                                    @if($meeting->effective_maps_url)
+                                        <a href="{{ $meeting->effective_maps_url }}" target="_blank" class="text-[11px] font-semibold text-[#365CF5] hover:underline">Open Google Maps ↗</a>
                                     @endif
+                                @else
+                                    <span class="crm-badge badge-blue text-[10px]">Online</span>
+                                    @if($meeting->zoom_join_url && $meeting->status === 'confirmed')
+                                        <div class="mt-1">
+                                            <a href="{{ route('meetings.join', $meeting->id) }}" target="_blank" class="text-[11px] font-semibold text-emerald-600 hover:underline">Join Zoom ↗</a>
+                                        </div>
+                                    @endif
+                                @endif
+                            </td>
+                            <td class="text-xs font-semibold">
+                                {{ $meeting->scheduled_start_utc?->copy()->timezone('Asia/Karachi')->format('D, M d, Y') }}
+                                <div class="text-[11px]" style="color: var(--text-muted);">
+                                    {{ $meeting->scheduled_start_utc?->copy()->timezone('Asia/Karachi')->format('h:i A') }} PKT ({{ $meeting->duration_minutes }}m)
                                 </div>
                             </td>
-                            <td class="text-xs font-medium"><x-user-name :user="$m->bookedBy" role="booker" size="xs" fallback="System" /></td>
                             <td class="text-xs">
-                                @if($m->assigned_to_sales_head || !$m->closer)
-                                    <div class="font-semibold"><x-user-name :user="$m->salesHead" role="admin" size="xs" fallback="Sales Head" /></div>
-                                    <div class="text-[11px]" style="color: var(--text-muted);">Fallback sole internal attendee</div>
-                                @else
-                                    <div class="font-semibold"><x-user-name :user="$m->closer" role="closer" size="xs" /></div>
-                                    <div class="text-[11px]" style="color: var(--text-muted);">+ {{ $m->salesHead?->clean_name ?? 'Sales Head' }}</div>
+                                <div><strong>Head:</strong> {{ $meeting->salesHead?->name ?? 'N/A' }}</div>
+                                <div style="color: var(--text-muted);"><strong>Sales:</strong> {{ $meeting->salesPerson?->name ?? $meeting->closer?->name ?? '—' }}</div>
+                                @if($meeting->invitees->isNotEmpty())
+                                    <div class="text-[10px] text-[#365CF5] font-semibold">+ {{ $meeting->invitees->count() }} Invited Member(s)</div>
                                 @endif
                             </td>
                             <td>
-                                <div class="flex flex-col items-start gap-1">
-                                    <span class="crm-badge {{ $m->status === 'confirmed' ? 'badge-blue' : ($m->status === 'completed' ? 'badge-emerald' : 'badge-rose') }}">{{ ucfirst($m->status) }}</span>
-                                    <span class="crm-badge {{ $m->qualification_badge_class }} !text-[10px]">
-                                        @if($m->isDisqualificationPendingAdmin())
-                                            URGENT:
-                                        @endif
-                                        {{ $m->qualification_label }}
-                                    </span>
-                                </div>
-                                @if($m->outcome)
-                                    <span class="block text-[11px] font-semibold mt-1 text-purple-600 dark:text-purple-400">{{ ucwords(str_replace('_', ' ', $m->outcome->outcome)) }}</span>
+                                <span class="crm-badge {{ $meeting->status === 'confirmed' ? 'badge-blue' : ($meeting->status === 'completed' ? 'badge-emerald' : 'badge-rose') }} text-[10px]">
+                                    {{ ucfirst($meeting->status) }}
+                                </span>
+                                @if($meeting->outcome)
+                                    <div class="text-[11px] mt-1 font-semibold" style="color: var(--text-secondary);">
+                                        {{ ucwords(str_replace('_', ' ', $meeting->outcome->outcome)) }}
+                                    </div>
                                 @endif
                             </td>
                             <td class="text-right">
-                                <div class="inline-flex items-center gap-1.5">
-                                    @if(auth()->user()->canJoinMeeting($m) && $m->zoom_join_url)
-                                        <a href="{{ route('meetings.join', $m->id) }}" target="_blank" rel="noopener" class="p-1.5 rounded-lg bg-[#365CF5]/10 text-[#365CF5] hover:bg-[#365CF5] hover:text-white transition" title="Join Zoom">
-                                            <i data-lucide="video" class="w-3.5 h-3.5"></i>
-                                        </a>
-                                    @endif
-                                    <a href="{{ route('meetings.show', $m->id) }}" class="btn-secondary text-xs py-1 px-2.5">Details</a>
-                                </div>
+                                <a href="{{ route('meetings.show', $meeting->id) }}" class="btn-secondary text-xs py-1.5 px-3">Manage</a>
                             </td>
                         </tr>
                     @empty
                         <tr>
-                            <td colspan="7" class="text-center py-12">
-                                <i data-lucide="calendar-x" class="w-10 h-10 mx-auto text-slate-300 dark:text-slate-600 mb-2"></i>
-                                <p class="text-sm font-semibold">No meetings found</p>
-                            </td>
+                            <td colspan="6" class="text-center py-10 text-sm" style="color: var(--text-muted);">No meetings found.</td>
                         </tr>
                     @endforelse
                 </tbody>

@@ -4,6 +4,7 @@ namespace App\Jobs;
 
 use App\Models\MeetingReminder;
 use App\Services\NotificationService;
+use App\Services\SlackService;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -18,49 +19,48 @@ class SendMeetingReminderJob implements ShouldQueue
     {
     }
 
-    public function handle(NotificationService $notificationService): void
+    public function handle(NotificationService $notificationService, SlackService $slackService): void
     {
         $reminder = $this->reminder;
 
-        // Idempotency check: if already sent or cancelled, skip
         if ($reminder->status !== 'pending') {
             return;
         }
 
-        $meeting = $reminder->meeting;
-        if (!$meeting || in_array($meeting->status, ['cancelled', 'completed'])) {
+        $meeting = $reminder->meeting?->load(['lead', 'salesPerson', 'closer', 'salesHead']);
+        if (!$meeting || in_array($meeting->status, ['cancelled', 'completed'], true)) {
             $reminder->update(['status' => 'cancelled']);
             return;
         }
 
         $timeNotice = $reminder->reminder_type === '24_hours' ? '24 Hours' : '30 Minutes';
         $severity = $reminder->reminder_type === '30_minutes' ? 'urgent' : 'warning';
-        $clientName = $meeting->lead->business_name;
+        $clientName = $meeting->lead?->business_name ?? 'Client';
         $url = route('meetings.show', $meeting->id);
+        $salesPerson = $meeting->salesPerson ?? $meeting->closer;
+        $locationOrLink = $meeting->isPhysical()
+            ? ('Location: ' . ($meeting->location_address ?: 'Office') . ($meeting->location_details ? ' (' . $meeting->location_details . ')' : ''))
+            : ('Zoom link: ' . ($meeting->zoom_join_url ?: 'Pending'));
 
-        // Notify Closer
-        if ($meeting->closer) {
-            $localTime = $meeting->getLocalStart($meeting->closer->timezone ?: 'UTC')->format('g:i A T');
+        if ($salesPerson) {
+            $localTime = $meeting->getLocalStart($salesPerson->timezone ?: 'Asia/Karachi')->format('g:i A T');
             $notificationService->sendInApp(
-                $meeting->closer,
+                $salesPerson,
                 "Reminder: Meeting with {$clientName} in {$timeNotice}",
-                "Upcoming meeting at {$localTime}. Zoom link: " . ($meeting->zoom_join_url ?: 'Pending'),
+                "Upcoming " . ($meeting->isPhysical() ? 'Physical' : 'Online') . " meeting at {$localTime}. {$locationOrLink}",
                 'reminder',
                 $url,
                 ['meeting_id' => $meeting->id, 'reminder_type' => $reminder->reminder_type, 'system_generated' => true],
                 null,
                 $severity,
                 'reminders',
-                "meeting_reminder:{$reminder->id}:closer:{$meeting->closer->id}"
+                "meeting_reminder:{$reminder->id}:sp:{$salesPerson->id}"
             );
         }
 
-        // Notify Sales Head / Admin (once)
-        if ($meeting->salesHead) {
-            $localTime = $meeting->getLocalStart($meeting->salesHead->timezone ?: 'UTC')->format('g:i A T');
-            $headMessage = ($meeting->assigned_to_sales_head || !$meeting->closer)
-                ? "Upcoming client consultation at {$localTime} (assigned to Sales Head)."
-                : "Upcoming client consultation at {$localTime} with Closer {$meeting->closer->name}.";
+        if ($meeting->salesHead && (!$salesPerson || $meeting->salesHead->id !== $salesPerson->id)) {
+            $localTime = $meeting->getLocalStart($meeting->salesHead->timezone ?: 'Asia/Karachi')->format('g:i A T');
+            $headMessage = "Upcoming " . ($meeting->isPhysical() ? 'Physical' : 'Online') . " meeting at {$localTime} with Sales Person " . ($salesPerson?->name ?? 'N/A') . ". {$locationOrLink}";
             $notificationService->sendInApp(
                 $meeting->salesHead,
                 "Reminder: Meeting with {$clientName} in {$timeNotice}",
@@ -73,6 +73,13 @@ class SendMeetingReminderJob implements ShouldQueue
                 'reminders',
                 "meeting_reminder:{$reminder->id}:head:{$meeting->salesHead->id}"
             );
+        }
+
+        // Send Slack team channel reminder (non-blocking)
+        try {
+            $slackService->notifyMeetingReminder($meeting, $timeNotice);
+        } catch (\Throwable $e) {
+            // Never block reminder delivery
         }
 
         $reminder->update([

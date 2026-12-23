@@ -3,7 +3,6 @@
 namespace App\Services;
 
 use App\Models\Achievement;
-use App\Models\CrmNotification;
 use App\Models\DealClosureRequest;
 use App\Models\FollowUp;
 use App\Models\Lead;
@@ -14,18 +13,15 @@ use App\Models\UserAchievement;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
+/**
+ * Clean point-free milestone Achievements (zero gamification points, zero celebration popups).
+ */
 class AchievementService
 {
     public function __construct(
         protected TargetService $targetService
     ) {}
 
-    /**
-     * Evaluate all active achievements for a specific user based purely on verified CRM database activity.
-     * Automatically unlocks qualifying achievements and creates notifications.
-     *
-     * @return Collection<int, UserAchievement> Newly unlocked achievements
-     */
     public function evaluateUser(User $user): Collection
     {
         $roleName = $user->role?->name ?? 'all';
@@ -48,8 +44,8 @@ class AchievementService
                 continue;
             }
 
-            $currentValue = (float)($metrics[$achievement->metric_key] ?? 0);
-            if ($currentValue >= (float)$achievement->threshold_value) {
+            $currentValue = (float) ($metrics[$achievement->metric_key] ?? 0);
+            if ($currentValue >= (float) $achievement->threshold_value) {
                 $unlocked = DB::transaction(function () use ($user, $achievement, $currentValue) {
                     $record = UserAchievement::firstOrCreate(
                         [
@@ -62,15 +58,15 @@ class AchievementService
                             'title_snapshot' => $achievement->title,
                             'profile_title_snapshot' => $achievement->profile_title,
                             'reward_snapshot' => $achievement->reward_label,
-                            'points_snapshot' => (int) $achievement->points,
+                            'points_snapshot' => 0,
                             'threshold_snapshot' => (float) $achievement->threshold_value,
                             'qualifying_activity_summary' => "{$achievement->metric_key}: {$currentValue} / {$achievement->threshold_value}",
                             'notified_at' => now(),
-                            'celebration_seen' => false,
+                            'celebration_seen' => true, // Celebration popups permanently disabled
                             'context_data' => [
                                 'metric_key' => $achievement->metric_key,
                                 'achieved_value' => $currentValue,
-                                'threshold' => (float)$achievement->threshold_value,
+                                'threshold' => (float) $achievement->threshold_value,
                             ],
                         ]
                     );
@@ -78,8 +74,8 @@ class AchievementService
                     if ($record->wasRecentlyCreated) {
                         app(NotificationService::class)->sendInApp(
                             $user,
-                            'Achievement Unlocked: ' . $achievement->title,
-                            $achievement->description . " (+{$achievement->points} pts)",
+                            'Milestone Unlocked: ' . $achievement->title,
+                            $achievement->description,
                             'achievement',
                             route('achievements.index'),
                             [
@@ -87,7 +83,6 @@ class AchievementService
                                 'slug' => $achievement->slug,
                                 'icon' => $achievement->icon,
                                 'color' => $achievement->color,
-                                'points' => $achievement->points,
                                 'system_generated' => true,
                             ],
                             null,
@@ -116,13 +111,10 @@ class AchievementService
         return $newlyUnlocked;
     }
 
-    /**
-     * Evaluate all active Bookers & Closers (for Scheduled job)
-     */
     public function evaluateAllUsers(): int
     {
         $users = User::with('role')
-            ->whereHas('role', fn($q) => $q->whereIn('name', ['booker', 'closer']))
+            ->whereHas('role', fn($q) => $q->where('name', 'sales_person'))
             ->where('status', 'active')
             ->get();
 
@@ -134,48 +126,39 @@ class AchievementService
         return $totalUnlocked;
     }
 
-    /**
-     * Compute verified lifetime metrics used for achievement thresholds (strictly real DB counts)
-     */
     public function computeVerifiedLifetimeMetrics(User $user): array
     {
-        $meetingsBooked = Meeting::where('booked_by_id', $user->id)
-            ->countsForBookerProgress()
+        $meetingsBooked = Meeting::where(fn($q) => $q->where('sales_person_id', $user->id)->orWhere('booked_by_id', $user->id))
+            ->where('status', '!=', 'cancelled')
             ->count();
 
-        $totalLeads = Lead::where('assigned_booker_id', $user->id)->count();
+        $totalLeads = Lead::where(fn($q) => $q->where('assigned_sales_person_id', $user->id)->orWhere('assigned_booker_id', $user->id))
+            ->count();
+
         $conversionRate = ($totalLeads > 0 && $meetingsBooked >= 5)
             ? round(($meetingsBooked / $totalLeads) * 100, 1)
             : 0.0;
 
-        $dealsWon = DealClosureRequest::where('closer_id', $user->id)
-            ->where('status', 'admin_approved')
+        $dealsWon = DealClosureRequest::where(fn($q) => $q->where('sales_person_id', $user->id)->orWhere('closer_id', $user->id))
+            ->won()
             ->count();
 
-        $approvedRevenue = (float) DealClosureRequest::where('closer_id', $user->id)
-            ->where('status', 'admin_approved')
+        $approvedRevenue = (float) DealClosureRequest::where(fn($q) => $q->where('sales_person_id', $user->id)->orWhere('closer_id', $user->id))
+            ->won()
             ->sum('deal_amount');
 
         $followUpsCompleted = FollowUp::where('assigned_to', $user->id)
             ->where('status', 'completed')
             ->count();
 
-        // Check completed targets (100%+ on any active or closed target)
         $targetsCompleted = 0;
-        $userTargets = $this->targetService->getTargetsForUser($user, false);
-        foreach ($userTargets as $t) {
+        foreach ($this->targetService->getTargetsForUser($user, false) as $t) {
             if (!empty($t->progress['is_achieved'])) {
                 $targetsCompleted++;
             }
         }
 
-        $topBookerCount = LeaderboardSnapshot::where('board_type', 'booker')
-            ->where('user_id', $user->id)
-            ->where('rank_position', 1)
-            ->where('performance_score', '>', 0)
-            ->count();
-
-        $topCloserCount = LeaderboardSnapshot::where('board_type', 'closer')
+        $topSalesCount = LeaderboardSnapshot::whereIn('board_type', ['sales_person', 'overall'])
             ->where('user_id', $user->id)
             ->where('rank_position', 1)
             ->where('performance_score', '>', 0)
@@ -184,18 +167,15 @@ class AchievementService
         return [
             'total_meetings_booked' => $meetingsBooked,
             'booker_conversion_master' => $conversionRate,
+            'sales_conversion_master' => $conversionRate,
             'total_deals_won' => $dealsWon,
             'total_approved_revenue' => $approvedRevenue,
             'followups_completed' => $followUpsCompleted,
             'targets_completed' => $targetsCompleted,
-            'leaderboard_top_booker' => $topBookerCount,
-            'leaderboard_top_closer' => $topCloserCount,
+            'leaderboard_top_sales_person' => $topSalesCount,
         ];
     }
 
-    /**
-     * Get full achievement showcase for a user (unlocked + locked with live progress %)
-     */
     public function getUserAchievementShowcase(User $user): array
     {
         $roleName = $user->role?->name ?? 'all';
@@ -205,7 +185,8 @@ class AchievementService
                     $sub->where('category', 'all')->orWhere('category', $roleName);
                 });
             })
-            ->orderBy('points', 'asc')
+            ->orderBy('display_order', 'asc')
+            ->orderBy('id', 'asc')
             ->get();
 
         $unlockedMap = UserAchievement::where('user_id', $user->id)
@@ -216,45 +197,33 @@ class AchievementService
 
         $items = $catalog->map(function (Achievement $ach) use ($unlockedMap, $metrics) {
             $unlockedRecord = $unlockedMap->get($ach->id);
-            $current = (float)($metrics[$ach->metric_key] ?? 0);
-            $threshold = max(1, (float)$ach->threshold_value);
+            $current = (float) ($metrics[$ach->metric_key] ?? 0);
+            $threshold = max(1, (float) $ach->threshold_value);
             $pct = $unlockedRecord ? 100 : min(100, round(($current / $threshold) * 100, 1));
 
             return [
                 'achievement' => $ach,
-                'unlocked' => (bool)$unlockedRecord,
+                'unlocked' => (bool) $unlockedRecord,
                 'unlocked_at' => $unlockedRecord?->unlocked_at,
                 'current_value' => $current,
-                'threshold_value' => (float)$ach->threshold_value,
+                'threshold_value' => (float) $ach->threshold_value,
                 'progress_pct' => $pct,
             ];
         });
-
-        $totalPoints = $items->where('unlocked', true)->sum(fn($i) => $i['achievement']->points);
 
         return [
             'items' => $items,
             'unlocked_count' => $items->where('unlocked', true)->count(),
             'total_count' => $items->count(),
-            'total_points' => $totalPoints,
+            'total_points' => 0,
         ];
     }
 
     /**
-     * Fetch unseen newly unlocked achievements for subtle toast/modal celebration
+     * Celebration popups are disabled by user specification — always returns empty collection.
      */
     public function popUnseenCelebrations(User $user): Collection
     {
-        $unseen = UserAchievement::with('achievement')
-            ->where('user_id', $user->id)
-            ->where('celebration_seen', false)
-            ->orderBy('unlocked_at', 'desc')
-            ->get();
-
-        if ($unseen->isNotEmpty()) {
-            UserAchievement::whereIn('id', $unseen->pluck('id'))->update(['celebration_seen' => true]);
-        }
-
-        return $unseen;
+        return collect();
     }
 }

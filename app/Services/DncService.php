@@ -14,7 +14,7 @@ use InvalidArgumentException;
 class DncService
 {
     /**
-     * Check if a phone, email, or domain is in the active Global DNC Registry
+     * Check if a phone, email, or domain is in the active Global DNC Registry.
      */
     public function findDncMatch(?string $phone, ?string $email = null, ?string $website = null): ?DncRecord
     {
@@ -40,7 +40,6 @@ class DncService
             return $match;
         }
 
-        // Compare extracted host domains strictly to prevent substring false positives (e.g. app.com matching myapp.com)
         $candidates = DncRecord::where('is_active', true)
             ->whereNotNull('website')
             ->where('website', '!=', '')
@@ -56,7 +55,7 @@ class DncService
     }
 
     /**
-     * Add a record to Global DNC (Admin, Booker, Closer can add for accessible prospects; only Admin may DNC won clients or others' leads)
+     * Add a record to Global DNC (Sales Head or owning Sales Person; only Sales Head may DNC won clients or others' leads).
      */
     public function addToDnc(array $data, User $actor): DncRecord
     {
@@ -73,7 +72,6 @@ class DncService
         $emailNorm = !empty($data['email']) ? strtolower(trim($data['email'])) : null;
 
         if (!$actor->isAdmin()) {
-            // Prevent non-Admin from blacklisting an active Already Client
             $existingClient = AlreadyClient::where(function ($q) use ($phoneVariants, $emailNorm) {
                 $q->whereIn('phone_normalized', $phoneVariants);
                 if ($emailNorm) {
@@ -82,10 +80,9 @@ class DncService
             })->first();
 
             if ($existingClient) {
-                throw new AuthorizationException('Only Admin / Sales Head can add an active approved client to the Global DNC Registry.');
+                throw new AuthorizationException('Only Sales Head can add an active Already Client to the Global DNC Registry.');
             }
 
-            // Prevent non-Admin from sabotaging leads owned by other users
             $matchingLeads = Lead::where(function ($q) use ($phoneVariants, $emailNorm) {
                 $q->whereIn('phone_normalized', $phoneVariants)
                   ->orWhereHas('additionalPhones', fn($pq) => $pq->whereIn('phone_normalized', $phoneVariants));
@@ -95,11 +92,12 @@ class DncService
             })->get();
 
             foreach ($matchingLeads as $matchedLead) {
-                if (!$actor->canAccessLead($matchedLead) && ($matchedLead->assigned_booker_id || $matchedLead->assigned_closer_id)) {
-                    throw new AuthorizationException('Unauthorized: This phone/email belongs to a lead assigned to another team member. Escalate to Admin / Sales Head.');
+                $hasOwner = $matchedLead->assigned_sales_person_id || $matchedLead->assigned_booker_id || $matchedLead->assigned_closer_id;
+                if (!$actor->canAccessLead($matchedLead) && $hasOwner) {
+                    throw new AuthorizationException('Unauthorized: This contact belongs to a lead assigned to another Sales Person. Escalate to Sales Head.');
                 }
                 if ($matchedLead->status === 'deal_won') {
-                    throw new AuthorizationException('Only Admin / Sales Head can add a Deal Won account to the Global DNC Registry.');
+                    throw new AuthorizationException('Only Sales Head can add a Deal Won account to the Global DNC Registry.');
                 }
             }
         }
@@ -133,7 +131,6 @@ class DncService
                 ]);
             }
 
-            // Update associated leads to status 'dnc' using normalized variants (protecting deal_won unless Admin)
             $leadUpdateQuery = Lead::where(function ($q) use ($phoneVariants, $emailNorm) {
                 $q->whereIn('phone_normalized', $phoneVariants)
                   ->orWhereHas('additionalPhones', fn($pq) => $pq->whereIn('phone_normalized', $phoneVariants));
@@ -151,7 +148,6 @@ class DncService
                 'ownership_expires_at' => null,
             ]);
 
-            // Cancel any upcoming confirmed meetings on DNC'd leads
             if ($affectedLeadIds->isNotEmpty()) {
                 Meeting::whereIn('lead_id', $affectedLeadIds)
                     ->where('status', 'confirmed')
@@ -170,12 +166,12 @@ class DncService
     }
 
     /**
-     * Only Admin can remove a record from DNC, requiring a reason
+     * Only Sales Head can remove a record from DNC, requiring a reason.
      */
     public function removeFromDnc(DncRecord $record, User $admin, string $reason): void
     {
         if (!$admin->isAdmin()) {
-            throw new InvalidArgumentException('Only an Admin / Sales Head can remove a record from DNC.');
+            throw new InvalidArgumentException('Only Sales Head can remove a record from DNC.');
         }
 
         if (empty(trim($reason))) {
@@ -192,7 +188,6 @@ class DncService
 
             $phoneVariants = NormalizationService::phoneMatchVariants($record->phone_normalized);
 
-            // Reactivate associated leads that were blocked by DNC (phone variants + email match)
             Lead::where('status', 'dnc')
                 ->where(function ($q) use ($phoneVariants, $record) {
                     if (!empty($phoneVariants)) {
@@ -205,10 +200,10 @@ class DncService
                 ->update(['status' => 'new']);
 
             AuditService::log('dnc_removed', $record, [
-                'previous_reason' => $record->reason
+                'previous_reason' => $record->reason,
             ], [
                 'removed_by' => $admin->name,
-                'removal_reason' => $reason
+                'removal_reason' => $reason,
             ], $admin);
         });
     }

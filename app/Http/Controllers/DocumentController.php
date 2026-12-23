@@ -22,22 +22,20 @@ class DocumentController extends Controller
         }
 
         $validated = $request->validate([
-            'document' => ['required', 'file', 'mimes:pdf,doc,docx,xls,xlsx,ppt,pptx,jpg,jpeg,png,zip', 'max:20480'],
-            'category' => ['required', 'in:proposal,contract,pricing,demo_notes,general'],
+            'document' => ['required', 'file', 'mimes:pdf,doc,docx,xls,xlsx,ppt,pptx,jpg,jpeg,png,webp,zip', 'max:20480'],
+            'category' => ['required', 'in:proposal,quotation,invoice,payment_receipt,contract,pricing,demo_notes,project_report,general'],
             'deal_closure_request_id' => ['nullable', 'integer', 'exists:deal_closure_requests,id'],
         ]);
 
         $dealId = null;
         if (!empty($validated['deal_closure_request_id'])) {
-            if ($user->isBooker()) {
-                abort(403, 'Bookers cannot attach files directly to Deal Closure packages.');
-            }
             $deal = DealClosureRequest::findOrFail($validated['deal_closure_request_id']);
             if ((int) $deal->lead_id !== (int) $lead->id) {
                 abort(403, 'Selected deal package does not belong to this lead.');
             }
-            if ($user->isCloser() && (int) $deal->closer_id !== (int) $user->id) {
-                abort(403, 'Unauthorized to attach files to another Closer\'s deal.');
+            $ownerId = $deal->sales_person_id ?: $deal->closer_id;
+            if (!$user->isAdmin() && (int) $ownerId !== (int) $user->id) {
+                abort(403, 'Unauthorized to attach files to another Sales Person\'s deal.');
             }
             $dealId = $deal->id;
         }
@@ -60,6 +58,7 @@ class DocumentController extends Controller
 
         AuditService::log('document_uploaded', $doc, null, [
             'original_name' => $doc->original_name,
+            'category' => $doc->category,
             'lead' => $lead->business_name,
         ], $user);
 
@@ -71,14 +70,15 @@ class DocumentController extends Controller
         $user = Auth::user();
         $document->loadMissing(['lead', 'dealClosureRequest']);
 
-        // Fail CLOSED: every non-admin download must prove record-level authorization
         if (!$user->isAdmin()) {
+            $isUploader = (int) $document->uploaded_by === (int) $user->id;
             if ($document->deal_closure_request_id) {
-                if (!$user->isCloser() || (int) ($document->dealClosureRequest?->closer_id ?? 0) !== (int) $user->id) {
-                    abort(403, 'Unauthorized: Deal contract documents are restricted to Admin and the assigned Closer.');
+                $ownerId = $document->dealClosureRequest?->sales_person_id ?: $document->dealClosureRequest?->closer_id;
+                if (!$isUploader && (int) $ownerId !== (int) $user->id) {
+                    abort(403, 'Unauthorized: Deal documents are restricted to Sales Head and the owning Sales Person.');
                 }
-            } elseif (!$document->lead || !$user->canAccessLead($document->lead)) {
-                abort(403, 'Unauthorized: You do not have permission to view or download this document.');
+            } elseif ($document->lead && !$user->canAccessLead($document->lead) && !$isUploader) {
+                abort(403, 'Unauthorized: You do not have permission to download this document.');
             }
         }
 
@@ -104,11 +104,11 @@ class DocumentController extends Controller
             if ((int) $document->uploaded_by !== (int) $user->id) {
                 abort(403, 'Unauthorized to delete this document.');
             }
-            if (!$document->lead || !$user->canAccessLead($document->lead)) {
+            if ($document->lead && !$user->canAccessLead($document->lead)) {
                 abort(403, 'Unauthorized: You no longer have access to this lead record.');
             }
-            if ($document->dealClosureRequest && $document->dealClosureRequest->status === 'admin_approved') {
-                abort(403, 'Contracts attached to an Admin-approved deal cannot be deleted.');
+            if ($document->dealClosureRequest && $document->dealClosureRequest->isWon()) {
+                abort(403, 'Receipts and contracts attached to a closed won deal cannot be deleted.');
             }
         }
 

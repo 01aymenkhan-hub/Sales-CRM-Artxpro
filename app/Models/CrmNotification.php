@@ -14,32 +14,44 @@ class CrmNotification extends Model
 
     public const CATEGORIES = [
         'leads' => [
-            'label' => 'Leads & Status Updates',
-            'description' => 'New lead assignments, reassignments, and pipeline stage changes',
+            'label' => 'Leads & Ad Distribution',
+            'description' => 'New lead assignments, paid ad arrivals, and pipeline stage changes',
         ],
         'meetings' => [
             'label' => 'Meetings & Follow-ups',
-            'description' => 'New first consultations, follow-up sessions, and meeting updates',
+            'description' => 'Online/physical consultations, follow-up sessions, and invitations',
         ],
         'rescheduling' => [
             'label' => 'Rescheduling Requests',
             'description' => 'Reschedule requests, approvals, declines, and alternative time proposals',
         ],
         'deals' => [
-            'label' => 'Deal Closures & Reviews',
-            'description' => 'Deal closure submissions, admin questions/returns, and approvals',
+            'label' => 'Deals & Payment Receipts',
+            'description' => 'Deal submissions, payment receipt uploads, and confirmed won deals',
+        ],
+        'projects' => [
+            'label' => 'Client Projects & Delivery',
+            'description' => 'Active client project milestones, developer updates, and retainer reports',
+        ],
+        'reports' => [
+            'label' => 'Daily EOD Reports',
+            'description' => '6:30 PM PKT auto-generated drafts, forgotten report alerts, and team submissions',
+        ],
+        'whatsapp' => [
+            'label' => 'WhatsApp Messages',
+            'description' => 'Inbound WhatsApp messages and conversation updates',
         ],
         'reminders' => [
             'label' => 'Meeting & Follow-up Reminders',
             'description' => '24-hour and 30-minute pre-call alerts and due follow-up reminders',
         ],
         'announcements' => [
-            'label' => 'Admin Announcements',
+            'label' => 'Team Hub Announcements',
             'description' => 'Team Hub announcements, recognition posts, and target reminders',
         ],
         'team' => [
             'label' => 'Team & Account Updates',
-            'description' => 'New employee/operator accounts and role/schedule notices',
+            'description' => 'New employee accounts and role/schedule notices',
         ],
         'achievements' => [
             'label' => 'Achievements & Milestones',
@@ -89,20 +101,20 @@ class CrmNotification extends Model
         return $this->actor_id !== null && (int) $this->actor_id === (int) $this->user_id;
     }
 
-    /**
-     * Resolve Lucide icon name based on notification type & severity
-     */
     public function resolvedIcon(): string
     {
         return match ($this->type) {
             'achievement' => 'trophy',
-            'deal_approved' => 'badge-dollar-sign',
+            'deal_won', 'deal_approved' => 'badge-dollar-sign',
             'deal_submitted' => 'file-check-2',
             'deal_returned' => 'alert-triangle',
             'meeting_booked' => 'calendar-check',
             'meeting_rescheduled', 'reschedule_requested' => 'calendar-clock',
-            'lead_assigned' => 'user-plus',
+            'lead_assigned', 'ad_lead_received' => 'user-plus',
             'lead_status_changed' => 'git-branch',
+            'daily_report_draft', 'daily_report_submitted', 'daily_report_reminder' => 'clipboard-list',
+            'project_created', 'project_update' => 'briefcase',
+            'whatsapp_inbound' => 'message-circle',
             'announcement' => 'megaphone',
             'team_member' => 'users',
             'reminder' => 'bell-ring',
@@ -117,11 +129,7 @@ class CrmNotification extends Model
     }
 
     /**
-     * Normalized JSON payload for bottom-right toast UI, header bell sync, and Web Push
-     */
-    /**
-     * Build a brief, lock-screen-safe preview containing zero sensitive client details
-     * (no lead names, phone numbers, deal values, or confidential reasons).
+     * Build a brief, lock-screen-safe preview containing zero sensitive client details.
      *
      * @return array{title:string, body:string}
      */
@@ -130,7 +138,7 @@ class CrmNotification extends Model
         $data = is_array($this->data) ? $this->data : [];
         if (!empty($data['force_test'])) {
             return [
-                'title' => 'Sales CRM Test Alert',
+                'title' => 'SalesCRM ArtxPro Test Alert',
                 'body' => 'Push notifications are active and connected on this device.',
             ];
         }
@@ -139,29 +147,21 @@ class CrmNotification extends Model
         $category = (string) ($this->category ?: 'general');
 
         return match ($type) {
-            'lead_assigned', 'lead_created' => [
+            'lead_assigned', 'lead_created', 'ad_lead_received' => [
                 'title' => 'New Lead Assigned',
-                'body' => 'A lead assignment is ready for review in Sales CRM.',
+                'body' => 'A lead assignment is ready for review in SalesCRM ArtxPro.',
             ],
             'lead_reassigned' => [
                 'title' => 'Lead Assignment Updated',
                 'body' => 'A lead assignment changed in your CRM queue.',
             ],
-            'lead_disqualified', 'disqualification_requested' => [
-                'title' => 'Qualification Review',
-                'body' => 'A lead qualification update requires your review.',
-            ],
             'meeting_booked', 'meeting_assigned' => [
-                'title' => 'New Meeting Assigned',
-                'body' => 'A scheduled meeting update is ready in Sales CRM.',
-            ],
-            'meeting_qualified' => [
-                'title' => 'Meeting Qualified',
-                'body' => 'A meeting status update was recorded in Sales CRM.',
+                'title' => 'New Meeting Scheduled',
+                'body' => 'A scheduled meeting update is ready in SalesCRM ArtxPro.',
             ],
             'meeting_cancelled' => [
                 'title' => 'Meeting Updated',
-                'body' => 'A scheduled meeting was updated in Sales CRM.',
+                'body' => 'A scheduled meeting was updated in SalesCRM ArtxPro.',
             ],
             'reschedule_requested' => [
                 'title' => 'Approval Required',
@@ -175,9 +175,25 @@ class CrmNotification extends Model
                 'title' => 'Reschedule Update',
                 'body' => 'There is an update on a meeting reschedule request.',
             ],
-            'deal_closed', 'deal_submitted', 'deal_approved', 'deal_rejected', 'deal_returned' => [
+            'deal_won', 'deal_closed', 'deal_submitted', 'deal_approved', 'deal_rejected', 'deal_returned' => [
                 'title' => 'Deal Pipeline Update',
-                'body' => 'A deal approval or closure update is ready in Sales CRM.',
+                'body' => 'A deal submission or payment confirmation is ready in SalesCRM ArtxPro.',
+            ],
+            'daily_report_draft', 'daily_report_reminder' => [
+                'title' => 'Daily Report Ready',
+                'body' => 'Your end-of-day sales report draft is ready to review and submit.',
+            ],
+            'daily_report_submitted' => [
+                'title' => 'Daily Report Submitted',
+                'body' => 'A team member submitted their daily sales report.',
+            ],
+            'project_created', 'project_update' => [
+                'title' => 'Client Project Update',
+                'body' => 'There is a progress update on an active client project.',
+            ],
+            'whatsapp_inbound' => [
+                'title' => 'New WhatsApp Message',
+                'body' => 'You received a new WhatsApp message in SalesCRM ArtxPro.',
             ],
             'follow_up_due', 'meeting_reminder' => [
                 'title' => 'Schedule Reminder',
@@ -185,53 +201,29 @@ class CrmNotification extends Model
             ],
             'team_announcement', 'announcement' => [
                 'title' => 'Team Hub Update',
-                'body' => 'A new Sales CRM team announcement was posted.',
+                'body' => 'A new SalesCRM ArtxPro team announcement was posted.',
             ],
             'achievement_unlocked', 'badge_unlocked' => [
                 'title' => 'New Achievement',
-                'body' => 'You unlocked a new milestone in Sales CRM.',
+                'body' => 'You unlocked a new milestone in SalesCRM ArtxPro.',
             ],
             'account_created', 'account_updated' => [
                 'title' => 'Account Update',
-                'body' => 'Your Sales CRM account details were updated.',
+                'body' => 'Your SalesCRM ArtxPro account details were updated.',
             ],
             default => match ($category) {
-                'leads' => [
-                    'title' => 'Lead Update',
-                    'body' => 'You have a new lead update in Sales CRM.',
-                ],
-                'meetings' => [
-                    'title' => 'Meeting Update',
-                    'body' => 'You have a meeting update in Sales CRM.',
-                ],
-                'rescheduling' => [
-                    'title' => 'Reschedule Update',
-                    'body' => 'A reschedule approval update is ready to review.',
-                ],
-                'deals' => [
-                    'title' => 'Deal Update',
-                    'body' => 'You have a deal closure update in Sales CRM.',
-                ],
-                'reminders' => [
-                    'title' => 'CRM Reminder',
-                    'body' => 'You have an upcoming reminder in Sales CRM.',
-                ],
-                'announcements' => [
-                    'title' => 'Team Hub',
-                    'body' => 'A new announcement is waiting in Sales CRM.',
-                ],
-                'achievements' => [
-                    'title' => 'Milestone Reached',
-                    'body' => 'A new achievement update is ready in Sales CRM.',
-                ],
-                'team' => [
-                    'title' => 'Team Update',
-                    'body' => 'You have a team activity update in Sales CRM.',
-                ],
-                default => [
-                    'title' => 'Sales CRM Alert',
-                    'body' => 'You have a new notification. Open the app to view details.',
-                ],
+                'leads' => ['title' => 'Lead Update', 'body' => 'You have a new lead update in SalesCRM ArtxPro.'],
+                'meetings' => ['title' => 'Meeting Update', 'body' => 'You have a meeting update in SalesCRM ArtxPro.'],
+                'rescheduling' => ['title' => 'Reschedule Update', 'body' => 'A reschedule update is ready to review.'],
+                'deals' => ['title' => 'Deal Update', 'body' => 'You have a deal update in SalesCRM ArtxPro.'],
+                'projects' => ['title' => 'Project Update', 'body' => 'You have a client project update in SalesCRM ArtxPro.'],
+                'reports' => ['title' => 'Daily Report', 'body' => 'You have a daily sales report update in SalesCRM ArtxPro.'],
+                'whatsapp' => ['title' => 'WhatsApp', 'body' => 'You have a new WhatsApp update in SalesCRM ArtxPro.'],
+                'reminders' => ['title' => 'CRM Reminder', 'body' => 'You have an upcoming reminder in SalesCRM ArtxPro.'],
+                'announcements' => ['title' => 'Team Hub', 'body' => 'A new announcement is waiting in SalesCRM ArtxPro.'],
+                'achievements' => ['title' => 'Milestone Reached', 'body' => 'A new achievement update is ready in SalesCRM ArtxPro.'],
+                'team' => ['title' => 'Team Update', 'body' => 'You have a team activity update in SalesCRM ArtxPro.'],
+                default => ['title' => 'SalesCRM ArtxPro Alert', 'body' => 'You have a new notification. Open the app to view details.'],
             },
         };
     }
@@ -254,35 +246,31 @@ class CrmNotification extends Model
         }
 
         if (preg_match('#^/meetings/(\d+)/reschedule#', $path, $matches)) {
-            return [
-                'screen' => 'Rescheduling',
-                'params' => ['meetingId' => (int) $matches[1]],
-            ];
-        }
-
-        if (preg_match('#^/meeting-qualifications#', $path)) {
-            return ['screen' => 'Qualifications', 'params' => []];
+            return ['screen' => 'Rescheduling', 'params' => ['meetingId' => (int) $matches[1]]];
         }
 
         if (preg_match('#^/meetings/(\d+)#', $path, $matches)) {
-            return [
-                'screen' => 'MeetingDetail',
-                'params' => ['meetingId' => (int) $matches[1]],
-            ];
+            return ['screen' => 'MeetingDetail', 'params' => ['meetingId' => (int) $matches[1]]];
         }
 
         if (preg_match('#^/leads/(\d+)#', $path, $matches)) {
-            return [
-                'screen' => 'LeadDetail',
-                'params' => ['leadId' => (int) $matches[1]],
-            ];
+            return ['screen' => 'LeadDetail', 'params' => ['leadId' => (int) $matches[1]]];
         }
 
         if (preg_match('#^/deals/(\d+)#', $path, $matches)) {
-            return [
-                'screen' => 'DealDetail',
-                'params' => ['dealId' => (int) $matches[1]],
-            ];
+            return ['screen' => 'DealDetail', 'params' => ['dealId' => (int) $matches[1]]];
+        }
+
+        if (preg_match('#^/projects(?:/(\d+))?#', $path, $matches)) {
+            return ['screen' => 'Projects', 'params' => isset($matches[1]) ? ['projectId' => (int) $matches[1]] : []];
+        }
+
+        if (preg_match('#^/daily-reports(?:/(\d+))?#', $path, $matches)) {
+            return ['screen' => 'DailyReports', 'params' => isset($matches[1]) ? ['reportId' => (int) $matches[1]] : []];
+        }
+
+        if (preg_match('#^/whatsapp#', $path)) {
+            return ['screen' => 'WhatsApp', 'params' => []];
         }
 
         if (preg_match('#^/team-hub#', $path)) {
@@ -294,10 +282,7 @@ class CrmNotification extends Model
         }
 
         if (preg_match('#^/users(?:/(\d+))?#', $path, $matches)) {
-            return [
-                'screen' => 'Users',
-                'params' => isset($matches[1]) ? ['userId' => (int) $matches[1]] : [],
-            ];
+            return ['screen' => 'Users', 'params' => isset($matches[1]) ? ['userId' => (int) $matches[1]] : []];
         }
 
         if (preg_match('#^/profile#', $path)) {
@@ -313,44 +298,32 @@ class CrmNotification extends Model
         }
 
         if (!empty($data['rescheduling_request_id'])) {
-            return [
-                'screen' => 'Rescheduling',
-                'params' => ['requestId' => (int) $data['rescheduling_request_id']],
-            ];
+            return ['screen' => 'Rescheduling', 'params' => ['requestId' => (int) $data['rescheduling_request_id']]];
         }
-
         if (!empty($data['meeting_id'])) {
-            return [
-                'screen' => 'MeetingDetail',
-                'params' => ['meetingId' => (int) $data['meeting_id']],
-            ];
+            return ['screen' => 'MeetingDetail', 'params' => ['meetingId' => (int) $data['meeting_id']]];
         }
-
         if (!empty($data['lead_id'])) {
-            return [
-                'screen' => 'LeadDetail',
-                'params' => ['leadId' => (int) $data['lead_id']],
-            ];
+            return ['screen' => 'LeadDetail', 'params' => ['leadId' => (int) $data['lead_id']]];
         }
-
         if (!empty($data['deal_id'])) {
-            return [
-                'screen' => 'DealDetail',
-                'params' => ['dealId' => (int) $data['deal_id']],
-            ];
+            return ['screen' => 'DealDetail', 'params' => ['dealId' => (int) $data['deal_id']]];
         }
 
         return match ($this->category) {
             'rescheduling' => ['screen' => 'Rescheduling', 'params' => []],
             'announcements' => ['screen' => 'TeamHub', 'params' => []],
             'achievements' => ['screen' => 'Achievements', 'params' => []],
+            'projects' => ['screen' => 'Projects', 'params' => []],
+            'reports' => ['screen' => 'DailyReports', 'params' => []],
+            'whatsapp' => ['screen' => 'WhatsApp', 'params' => []],
             default => ['screen' => 'Notifications', 'params' => []],
         };
     }
 
     public function toFrontendPayload(?string $viewerTimezone = null): array
     {
-        $tz = $viewerTimezone ?: ($this->user?->timezone ?: 'UTC');
+        $tz = $viewerTimezone ?: ($this->user?->timezone ?: 'Asia/Karachi');
         $localTime = $this->created_at?->copy()->setTimezone($tz);
         $target = $this->mobileDeepLinkTarget();
 

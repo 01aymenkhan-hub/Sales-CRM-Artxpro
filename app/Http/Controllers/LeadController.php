@@ -3,18 +3,20 @@
 namespace App\Http\Controllers;
 
 use App\Models\CallingBoardColumn;
+use App\Models\FollowUp;
 use App\Models\Lead;
 use App\Models\PipelineStage;
+use App\Models\Service;
 use App\Models\User;
 use App\Services\AlreadyClientService;
 use App\Services\AuditService;
-use App\Services\ClickUpService;
 use App\Services\DncService;
 use App\Services\LeadOwnershipService;
 use App\Services\NormalizationService;
 use App\Services\NotificationService;
 use App\Services\NotInterestedService;
 use Carbon\Carbon;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -28,25 +30,23 @@ class LeadController extends Controller
         protected AlreadyClientService $alreadyClientService,
         protected NotInterestedService $notInterestedService,
         protected LeadOwnershipService $ownershipService,
-        protected ClickUpService $clickUpService,
         protected NotificationService $notificationService
     ) {}
 
     public function index(Request $request): View
     {
         $user = Auth::user();
-        $viewerTz = $user->timezone ?: config('app.timezone', 'UTC');
+        $viewerTz = $user->timezone ?: 'Asia/Karachi';
 
         $baseQuery = Lead::query();
 
-        // Role-based visibility
-        if ($user->isBooker()) {
-            $baseQuery->where('assigned_booker_id', $user->id);
-        } elseif ($user->isCloser()) {
-            $baseQuery->where('assigned_closer_id', $user->id);
+        if ($user->isSalesPerson()) {
+            $baseQuery->where(function ($q) use ($user) {
+                $q->where('assigned_sales_person_id', $user->id)
+                  ->orWhere('assigned_booker_id', $user->id);
+            });
         }
 
-        // Dynamic Category filter values from actual Campaign/Category values in the scoped Lead List
         $categories = (clone $baseQuery)
             ->whereNotNull('industry')
             ->whereRaw("TRIM(industry) != ''")
@@ -54,15 +54,22 @@ class LeadController extends Controller
             ->orderBy('industry')
             ->pluck('industry');
 
-        $query = (clone $baseQuery)->with(['assignedBooker', 'assignedCloser', 'callingColumn']);
+        $sources = (clone $baseQuery)
+            ->whereNotNull('source_of_lead')
+            ->whereRaw("TRIM(source_of_lead) != ''")
+            ->distinct()
+            ->orderBy('source_of_lead')
+            ->pluck('source_of_lead');
 
-        // Search
+        $query = (clone $baseQuery)->with(['assignedSalesPerson', 'service', 'callingColumn']);
+
         if ($request->filled('search')) {
             $search = trim((string) $request->input('search'));
             $query->where(function ($q) use ($search) {
                 $q->where('business_name', 'LIKE', "%{$search}%")
                   ->orWhere('phone', 'LIKE', "%{$search}%")
                   ->orWhere('client_name', 'LIKE', "%{$search}%")
+                  ->orWhere('designation', 'LIKE', "%{$search}%")
                   ->orWhere('email', 'LIKE', "%{$search}%")
                   ->orWhere('city', 'LIKE', "%{$search}%")
                   ->orWhere('location', 'LIKE', "%{$search}%")
@@ -70,49 +77,44 @@ class LeadController extends Controller
             });
         }
 
-        // Filter by Status
         if ($request->filled('status')) {
             $query->where('status', $request->input('status'));
         }
 
-        // Filter by Campaign/Category (industry)
+        if ($request->filled('source')) {
+            $query->where('source_of_lead', trim((string) $request->input('source')));
+        }
+
+        if ($request->filled('client_type') && in_array($request->input('client_type'), ['new_client', 'existing_client'], true)) {
+            $query->where('client_type', $request->input('client_type'));
+        }
+
         if ($request->filled('category')) {
             $query->where('industry', trim((string) $request->input('category')));
         }
 
-        // Filter by Date Added (including import date) in viewer's timezone
         if ($request->filled('date')) {
             try {
                 $dateInput = trim((string) $request->input('date'));
-                $dayStartUtc = Carbon::createFromFormat('Y-m-d', $dateInput, $viewerTz)
-                    ->startOfDay()
-                    ->setTimezone(config('app.timezone', 'UTC'));
-                $dayEndUtc = Carbon::createFromFormat('Y-m-d', $dateInput, $viewerTz)
-                    ->endOfDay()
-                    ->setTimezone(config('app.timezone', 'UTC'));
+                $dayStartUtc = Carbon::createFromFormat('Y-m-d', $dateInput, $viewerTz)->startOfDay()->setTimezone('UTC');
+                $dayEndUtc = Carbon::createFromFormat('Y-m-d', $dateInput, $viewerTz)->endOfDay()->setTimezone('UTC');
                 $query->whereBetween('created_at', [$dayStartUtc, $dayEndUtc]);
             } catch (\Throwable $e) {
-                // Ignore malformed date input gracefully
             }
         }
 
-        // Filter by Booker (Admin only)
-        if ($user->isAdmin() && $request->filled('booker_id')) {
-            $query->where('assigned_booker_id', $request->input('booker_id'));
+        if ($user->isAdmin() && $request->filled('sales_person_id')) {
+            $spId = (int) $request->input('sales_person_id');
+            $query->where(fn($q) => $q->where('assigned_sales_person_id', $spId)->orWhere('assigned_booker_id', $spId));
         }
 
-        // Filter by Closer (Admin only)
-        if ($user->isAdmin() && $request->filled('closer_id')) {
-            $query->where('assigned_closer_id', $request->input('closer_id'));
-        }
-
-        // Sort By (Area -> location, City -> city, Country -> country, Industry -> industry)
         $sortBy = $request->input('sort_by');
         $sortColumnMap = [
             'area' => 'location',
             'city' => 'city',
             'country' => 'country',
             'industry' => 'industry',
+            'source' => 'source_of_lead',
         ];
 
         if (is_string($sortBy) && isset($sortColumnMap[$sortBy])) {
@@ -126,66 +128,79 @@ class LeadController extends Controller
 
         $leads = $query->paginate(15)->withQueryString();
 
-        $bookers = $user->isAdmin() ? User::whereHas('role', fn($q) => $q->where('name', 'booker'))->get() : collect();
-        $closers = $user->isAdmin() ? User::whereHas('role', fn($q) => $q->where('name', 'closer'))->get() : collect();
+        $salesPersons = $user->isAdmin()
+            ? User::whereHas('role', fn($q) => $q->where('name', 'sales_person'))->orderBy('name')->get()
+            : collect();
         $stages = PipelineStage::orderBy('sort_order')->get();
 
-        return view('leads.index', compact('leads', 'bookers', 'closers', 'stages', 'categories'));
+        return view('leads.index', compact('leads', 'salesPersons', 'stages', 'categories', 'sources'));
     }
 
     public function create(): View
     {
         $user = Auth::user();
-        if ($user->isCloser()) {
-            abort(403, 'Closers cannot create leads directly.');
-        }
+        $salesPersons = $user->isAdmin()
+            ? User::whereHas('role', fn($q) => $q->where('name', 'sales_person'))->where('status', 'active')->orderBy('name')->get()
+            : collect();
+        $services = Service::where('is_active', true)->orderBy('name')->get();
+        $leadSources = Lead::LEAD_SOURCES;
 
-        $bookers = $user->isAdmin() ? User::whereHas('role', fn($q) => $q->where('name', 'booker'))->get() : collect();
-        return view('leads.create', compact('bookers'));
+        return view('leads.create', compact('salesPersons', 'services', 'leadSources'));
     }
 
     public function store(Request $request): RedirectResponse
     {
         $user = Auth::user();
-        if ($user->isCloser()) {
-            abort(403, 'Closers cannot create leads directly.');
-        }
 
         $validated = $request->validate([
             'business_name' => ['required', 'string', 'max:255'],
             'phone' => ['required', 'string', 'max:50'],
-            'client_name' => ['nullable', 'string', 'max:255'],
+            'client_name' => ['required', 'string', 'max:255'],
+            'designation' => ['nullable', 'string', 'max:120'],
+            'birthday' => ['nullable', 'date'],
             'email' => ['nullable', 'email', 'max:255'],
             'website' => ['nullable', 'string', 'max:255'],
             'country' => ['nullable', 'string', 'max:100'],
             'city' => ['nullable', 'string', 'max:100'],
             'location' => ['nullable', 'string', 'max:255'],
             'industry' => ['nullable', 'string', 'max:100'],
-            'lead_source' => ['nullable', 'string', 'max:100'],
+            'source_of_lead' => ['nullable', 'string', 'max:100'],
+            'service_id' => ['nullable', 'exists:services,id'],
             'notes' => ['nullable', 'string'],
-            'assigned_booker_id' => ['nullable', 'exists:users,id'],
+            'assigned_sales_person_id' => ['nullable', 'exists:users,id'],
+        ], [
+            'business_name.required' => 'Company Name is compulsory.',
+            'phone.required' => 'Contact Number is compulsory.',
+            'client_name.required' => 'Lead Name (person spoken with) is compulsory.',
         ]);
 
         $phoneNorm = NormalizationService::normalizePhone($validated['phone']);
         $domain = NormalizationService::extractDomain($validated['website'] ?? null);
 
-        // 1. Check DNC Registry (Global Priority)
+        // 1. DNC Check
         $dncMatch = $this->dncService->findDncMatch($phoneNorm, $validated['email'] ?? null, $domain);
         if ($dncMatch) {
             return back()->withInput()->withErrors([
-                'phone' => 'Blocked: This record is in the Global Do Not Call (DNC) Registry. Reason: ' . $dncMatch->reason,
+                'phone' => 'Blocked: This contact is in the Global Do Not Call (DNC) Registry. Reason: ' . $dncMatch->reason,
             ]);
         }
 
-        // 2. Check Already Clients Registry
+        // 2. Already Client Check (Strict owner-only cross-sell!)
         $alreadyMatch = $this->alreadyClientService->findAlreadyClientMatch($phoneNorm, $validated['email'] ?? null, $domain);
         if ($alreadyMatch) {
+            if (!$alreadyMatch->isOwnedBy($user)) {
+                $ownerName = $alreadyMatch->owner?->name ?? 'another Sales Person';
+                return back()->withInput()->withErrors([
+                    'phone' => "Blocked: {$alreadyMatch->business_name} is an Already Client owned exclusively by {$ownerName}. Only the owning Sales Person can approach them for another service.",
+                ]);
+            }
+
             return back()->withInput()->withErrors([
-                'phone' => 'Blocked: This company is already an active client in the CRM (Approved Deal: ' . $alreadyMatch->currency . ' ' . number_format($alreadyMatch->approved_deal_amount, 2) . ').',
+                'phone' => "This company is already your active client! Open Already Clients → {$alreadyMatch->business_name} and click '+ Approach for Another Service' to start a cross-sell opportunity.",
             ]);
         }
 
-        // 3. Check Not Interested restriction
+        // 3. Not Interested 2-month restriction check
         $niMatch = $this->notInterestedService->findActiveRestriction($phoneNorm, $validated['email'] ?? null);
         if ($niMatch) {
             $daysLeft = now()->diffInDays($niMatch->not_interested_expires_at, false);
@@ -194,74 +209,69 @@ class LeadController extends Controller
             ]);
         }
 
-        // 4. Duplicate & Active Ownership Check (across primary AND secondary phone numbers)
+        // 4. Duplicate & Active Ownership Check
         $existingOwner = $this->ownershipService->findExistingActiveOwner($phoneNorm, $validated['email'] ?? null);
         if ($existingOwner) {
             return back()->withInput()->withErrors([
-                'phone' => "Duplicate: This phone/email is already actively owned by Booker {$existingOwner->name}.",
+                'phone' => "Duplicate: This phone/email is already actively owned by {$existingOwner->name}.",
             ]);
         }
 
         $existingPhoneLead = $this->ownershipService->findLeadByAnyPhone($phoneNorm);
         if ($existingPhoneLead) {
             return back()->withInput()->withErrors([
-                'phone' => "Duplicate: This phone number is already saved on lead '{$existingPhoneLead->business_name}' in the CRM.",
+                'phone' => "Duplicate: This contact number is already saved on lead '{$existingPhoneLead->business_name}' in the CRM.",
             ]);
         }
 
-        // Determine Booker assignment (ensure assigned user is actually a Booker or Admin)
-        $booker = $user->isBooker() ? $user : (!empty($validated['assigned_booker_id']) ? User::with('role')->find($validated['assigned_booker_id']) : null);
-        if ($booker && !$booker->isBooker() && !$booker->isAdmin()) {
-            return back()->withInput()->withErrors([
-                'assigned_booker_id' => 'Assigned lead owner must be a Meeting Booker or Admin.',
-            ]);
-        }
+        $owner = $user->isSalesPerson()
+            ? $user
+            : (!empty($validated['assigned_sales_person_id']) ? User::with('role')->find($validated['assigned_sales_person_id']) : null);
 
-        $lead = DB::transaction(function () use ($validated, $phoneNorm, $domain, $booker, $user) {
+        $sourceOfLead = !empty($validated['source_of_lead']) ? trim($validated['source_of_lead']) : 'Cold Outreach';
+
+        $lead = DB::transaction(function () use ($validated, $phoneNorm, $domain, $owner, $user, $sourceOfLead) {
             $lead = Lead::create([
-                'business_name' => $validated['business_name'],
-                'phone' => $validated['phone'],
+                'business_name' => trim($validated['business_name']),
+                'phone' => trim($validated['phone']),
                 'phone_normalized' => $phoneNorm,
-                'client_name' => $validated['client_name'] ?? null,
+                'client_name' => trim($validated['client_name']),
+                'designation' => !empty($validated['designation']) ? trim($validated['designation']) : null,
+                'birthday' => !empty($validated['birthday']) ? $validated['birthday'] : null,
                 'email' => !empty($validated['email']) ? strtolower(trim($validated['email'])) : null,
                 'website' => $validated['website'] ?? null,
-                'website_domain' => $domain,
-                'country' => $validated['country'] ?? null,
+                'website_domain' => $domain ?: null,
+                'country' => $validated['country'] ?? 'Pakistan',
                 'city' => $validated['city'] ?? null,
                 'location' => $validated['location'] ?? null,
                 'industry' => $validated['industry'] ?? null,
-                'lead_source' => $validated['lead_source'] ?? null,
+                'lead_source' => $sourceOfLead,
+                'source_of_lead' => $sourceOfLead,
+                'source_of_person' => $user->isAdmin() ? 'Sales Head' : 'Myself',
+                'service_id' => $validated['service_id'] ?? null,
+                'client_type' => Lead::CLIENT_TYPE_NEW,
+                'lead_pool_status' => $owner ? 'assigned' : 'unassigned',
                 'notes' => $validated['notes'] ?? null,
                 'status' => 'new',
             ]);
 
-            if ($booker) {
-                $this->ownershipService->assignOwnership($lead, $booker, 'manual_create');
+            if ($owner) {
+                $this->ownershipService->assignOwnership($lead, $owner, 'manual_create', $user);
             }
 
             AuditService::log('lead_created', $lead, null, [
                 'business_name' => $lead->business_name,
+                'client_name' => $lead->client_name,
                 'phone' => $lead->phone,
-                'assigned_booker' => $booker?->name,
+                'source' => $sourceOfLead,
+                'assigned_sales_person' => $owner?->name ?? 'Unassigned Pool',
             ], $user);
 
             return $lead;
         });
 
-        app(\App\Services\GamificationService::class)->recordEvent(
-            $user,
-            'lead_created',
-            "lead_created:{$lead->id}",
-            "Added new lead: {$lead->business_name}",
-            [
-                'subject_type' => Lead::class,
-                'subject_id' => $lead->id,
-                'lead_id' => $lead->id,
-            ]
-        );
-
-        if ($booker && $booker->id !== $user->id) {
-            $this->notificationService->notifyLeadAssigned($lead, $booker, $user, 'Booker');
+        if ($owner && $owner->id !== $user->id) {
+            $this->notificationService->notifyLeadAssigned($lead, $owner, $user, 'Sales Person');
         }
 
         return redirect()->route('leads.show', $lead->id)->with('success', 'Lead created successfully.');
@@ -275,35 +285,26 @@ class LeadController extends Controller
         }
 
         $lead->load([
-            'assignedBooker',
-            'assignedCloser',
+            'assignedSalesPerson',
+            'service',
             'callingColumn',
             'additionalPhones',
             'ownershipHistories.user',
             'contactActivities.user',
+            'meetings.salesPerson',
             'meetings.closer',
             'meetings.salesHead',
-            'meetings.bookedBy',
+            'meetings.invitees',
             'followUps.assignedUser',
-            'dealClosureRequests.closer',
+            'dealClosureRequests.salesPerson',
+            'dealClosureRequests.service',
             'documents.uploadedByUser',
             'dncRecord',
-            'alreadyClientRecord'
+            'alreadyClientRecord',
+            'alreadyClient',
         ]);
 
-        // Defense-in-depth: keep join URLs out of Booker-facing views & serialized objects
-        $lead->meetings->each(function ($meeting) use ($user) {
-            if (!$user->canJoinMeeting($meeting)) {
-                $meeting->setAttribute('zoom_join_url', null);
-                $meeting->setAttribute('zoom_start_url', null);
-            }
-        });
-
-        $closers = User::whereHas('role', fn($q) => $q->where('name', 'closer'))
-            ->where('status', 'active')
-            ->get();
-
-        return view('leads.show', compact('lead', 'closers'));
+        return view('leads.show', compact('lead'));
     }
 
     public function edit(Lead $lead): View
@@ -313,10 +314,13 @@ class LeadController extends Controller
             abort(403, 'Unauthorized access to edit this lead.');
         }
 
-        $bookers = $user->isAdmin() ? User::whereHas('role', fn($q) => $q->where('name', 'booker'))->get() : collect();
-        $closers = $user->isAdmin() ? User::whereHas('role', fn($q) => $q->where('name', 'closer'))->get() : collect();
+        $salesPersons = $user->isAdmin()
+            ? User::whereHas('role', fn($q) => $q->where('name', 'sales_person'))->where('status', 'active')->orderBy('name')->get()
+            : collect();
+        $services = Service::where('is_active', true)->orderBy('name')->get();
+        $leadSources = Lead::LEAD_SOURCES;
 
-        return view('leads.edit', compact('lead', 'bookers', 'closers'));
+        return view('leads.edit', compact('lead', 'salesPersons', 'services', 'leadSources'));
     }
 
     public function update(Request $request, Lead $lead): RedirectResponse
@@ -329,20 +333,22 @@ class LeadController extends Controller
         $validated = $request->validate([
             'business_name' => ['required', 'string', 'max:255'],
             'phone' => ['required', 'string', 'max:50'],
-            'client_name' => ['nullable', 'string', 'max:255'],
+            'client_name' => ['required', 'string', 'max:255'],
+            'designation' => ['nullable', 'string', 'max:120'],
+            'birthday' => ['nullable', 'date'],
             'email' => ['nullable', 'email', 'max:255'],
             'website' => ['nullable', 'string', 'max:255'],
             'country' => ['nullable', 'string', 'max:100'],
             'city' => ['nullable', 'string', 'max:100'],
             'location' => ['nullable', 'string', 'max:255'],
             'industry' => ['nullable', 'string', 'max:100'],
-            'lead_source' => ['nullable', 'string', 'max:100'],
+            'source_of_lead' => ['nullable', 'string', 'max:100'],
+            'service_id' => ['nullable', 'exists:services,id'],
             'notes' => ['nullable', 'string'],
-            'assigned_booker_id' => ['nullable', 'exists:users,id'],
-            'assigned_closer_id' => ['nullable', 'exists:users,id'],
+            'assigned_sales_person_id' => ['nullable', 'exists:users,id'],
         ]);
 
-        $oldValues = $lead->only(['business_name', 'phone', 'email', 'assigned_booker_id', 'assigned_closer_id']);
+        $oldValues = $lead->only(['business_name', 'client_name', 'phone', 'email', 'assigned_sales_person_id']);
 
         $newPhoneNorm = NormalizationService::normalizePhone($validated['phone']);
         $newEmail = !empty($validated['email']) ? strtolower(trim($validated['email'])) : null;
@@ -353,19 +359,20 @@ class LeadController extends Controller
             || ($newDomain !== $lead->website_domain);
 
         if ($contactChanged) {
-            // Re-enforce Global DNC, Already Clients, Not Interested, and Active Ownership protections on contact edit
             $dncMatch = $this->dncService->findDncMatch($newPhoneNorm, $newEmail, $validated['website'] ?? null);
             if ($dncMatch && (int) ($dncMatch->lead_id ?? 0) !== (int) $lead->id) {
                 return back()->withInput()->withErrors([
-                    'phone' => 'Blocked: This contact matches the Global Do Not Call (DNC) Registry. Reason: ' . $dncMatch->reason,
+                    'phone' => 'Blocked: This contact matches the Global DNC Registry. Reason: ' . $dncMatch->reason,
                 ]);
             }
 
-            $alreadyMatch = $this->alreadyClientService->findAlreadyClientMatch($newPhoneNorm, $newEmail, $validated['website'] ?? null);
-            if ($alreadyMatch && (int) ($alreadyMatch->lead_id ?? 0) !== (int) $lead->id) {
-                return back()->withInput()->withErrors([
-                    'phone' => 'Blocked: This contact already belongs to an active CRM Client.',
-                ]);
+            if (!$lead->isExistingClientOpportunity()) {
+                $alreadyMatch = $this->alreadyClientService->findAlreadyClientMatch($newPhoneNorm, $newEmail, $validated['website'] ?? null);
+                if ($alreadyMatch && (int) ($alreadyMatch->lead_id ?? 0) !== (int) $lead->id) {
+                    return back()->withInput()->withErrors([
+                        'phone' => 'Blocked: This contact belongs to an existing Already Client.',
+                    ]);
+                }
             }
 
             $niMatch = $this->notInterestedService->findActiveRestriction($newPhoneNorm, $newEmail);
@@ -374,78 +381,45 @@ class LeadController extends Controller
                     'phone' => "Blocked: This contact is under a 2-month 'Not Interested' restriction until {$niMatch->not_interested_expires_at->toFormattedDateString()}.",
                 ]);
             }
-
-            $phoneVariants = NormalizationService::phoneMatchVariants($newPhoneNorm);
-            $duplicate = Lead::with('assignedBooker')
-                ->where('id', '!=', $lead->id)
-                ->where(function ($q) use ($phoneVariants, $newEmail) {
-                    if (!empty($phoneVariants)) {
-                        $q->orWhereIn('phone_normalized', $phoneVariants)
-                          ->orWhereHas('additionalPhones', fn($pq) => $pq->whereIn('phone_normalized', $phoneVariants));
-                    }
-                    if (!empty($newEmail)) {
-                        $q->orWhere(function ($eq) use ($newEmail) {
-                            $eq->where('email', $newEmail)->whereNotNull('assigned_booker_id');
-                        });
-                    }
-                })
-                ->first();
-
-            if ($duplicate) {
-                $ownerText = $duplicate->assignedBooker
-                    ? 'Booker ' . $duplicate->assignedBooker->name
-                    : "lead '{$duplicate->business_name}'";
-                return back()->withInput()->withErrors([
-                    'phone' => "Duplicate: This phone/email is already saved under {$ownerText}.",
-                ]);
-            }
         }
 
-        $lead->business_name = $validated['business_name'];
-        $lead->phone = $validated['phone'];
+        $lead->business_name = trim($validated['business_name']);
+        $lead->phone = trim($validated['phone']);
         $lead->phone_normalized = $newPhoneNorm;
-        $lead->client_name = $validated['client_name'] ?? null;
+        $lead->client_name = trim($validated['client_name']);
+        $lead->designation = !empty($validated['designation']) ? trim($validated['designation']) : null;
+        $lead->birthday = !empty($validated['birthday']) ? $validated['birthday'] : null;
         $lead->email = $newEmail;
         $lead->website = $validated['website'] ?? null;
-        $lead->website_domain = $newDomain;
+        $lead->website_domain = $newDomain ?: null;
         $lead->country = $validated['country'] ?? null;
         $lead->city = $validated['city'] ?? null;
         $lead->location = $validated['location'] ?? null;
         $lead->industry = $validated['industry'] ?? null;
-        $lead->lead_source = $validated['lead_source'] ?? null;
+        if (!empty($validated['source_of_lead'])) {
+            $lead->source_of_lead = trim($validated['source_of_lead']);
+            $lead->lead_source = trim($validated['source_of_lead']);
+        }
+        $lead->service_id = $validated['service_id'] ?? $lead->service_id;
         $lead->notes = $validated['notes'] ?? null;
 
-        $newlyAssignedBooker = null;
-        $newlyAssignedCloser = null;
-
-        if ($user->isAdmin()) {
-            if ($request->filled('assigned_booker_id') && (int) $lead->assigned_booker_id !== (int) $request->input('assigned_booker_id')) {
-                $newBooker = User::with('role')->find($request->input('assigned_booker_id'));
-                if ($newBooker && ($newBooker->isBooker() || $newBooker->isAdmin())) {
-                    $this->ownershipService->assignOwnership($lead, $newBooker, 'reassigned_by_admin');
+        $newlyAssigned = null;
+        if ($user->isAdmin() && $request->filled('assigned_sales_person_id')) {
+            $newSpId = (int) $request->input('assigned_sales_person_id');
+            if ((int) ($lead->assigned_sales_person_id ?: $lead->assigned_booker_id) !== $newSpId) {
+                $newOwner = User::with('role')->find($newSpId);
+                if ($newOwner && ($newOwner->isSalesPerson() || $newOwner->isAdmin())) {
+                    $this->ownershipService->assignOwnership($lead, $newOwner, 'reassigned_by_sales_head', $user);
                     $lead->refresh();
-                    $newlyAssignedBooker = $newBooker;
-                } else {
-                    return back()->withInput()->withErrors(['assigned_booker_id' => 'Assigned lead owner must be a Meeting Booker or Admin.']);
+                    $newlyAssigned = $newOwner;
                 }
-            }
-            if ($request->filled('assigned_closer_id') && (int) $lead->assigned_closer_id !== (int) $request->input('assigned_closer_id')) {
-                $newCloser = User::with('role')->find($request->input('assigned_closer_id'));
-                if (!$newCloser || (!$newCloser->isCloser() && !$newCloser->isAdmin())) {
-                    return back()->withInput()->withErrors(['assigned_closer_id' => 'Assigned Closer must have the Closer role.']);
-                }
-                $lead->assigned_closer_id = $newCloser->id;
-                $newlyAssignedCloser = $newCloser;
             }
         }
 
         $lead->save();
 
-        if ($newlyAssignedBooker) {
-            $this->notificationService->notifyLeadAssigned($lead, $newlyAssignedBooker, $user, 'Booker');
-        }
-        if ($newlyAssignedCloser) {
-            $this->notificationService->notifyLeadAssigned($lead, $newlyAssignedCloser, $user, 'Closer');
+        if ($newlyAssigned) {
+            $this->notificationService->notifyLeadAssigned($lead, $newlyAssigned, $user, 'Sales Person');
         }
 
         AuditService::log('lead_updated', $lead, $oldValues, $lead->only(array_keys($oldValues)), $user);
@@ -466,7 +440,7 @@ class LeadController extends Controller
             'notes' => ['required', 'string'],
         ]);
 
-        $activity = $lead->contactActivities()->create([
+        $lead->contactActivities()->create([
             'user_id' => $user->id,
             'activity_type' => $validated['activity_type'],
             'outcome' => $validated['outcome'] ?? null,
@@ -482,40 +456,10 @@ class LeadController extends Controller
             'outcome' => $validated['outcome'] ?? null,
         ], $user);
 
-        if ($validated['activity_type'] === 'call') {
-            app(\App\Services\GamificationService::class)->recordEvent(
-                $user,
-                'logged_call',
-                "logged_call:{$activity->id}",
-                "Logged call with {$lead->business_name}",
-                [
-                    'subject_type' => Lead::class,
-                    'subject_id' => $lead->id,
-                    'lead_id' => $lead->id,
-                    'metadata' => ['outcome' => $validated['outcome'] ?? null],
-                ]
-            );
-        } elseif (($validated['outcome'] ?? null) === 'client_response') {
-            app(\App\Services\GamificationService::class)->recordEvent(
-                $user,
-                'client_response',
-                "client_response:{$activity->id}",
-                "Recorded client response for {$lead->business_name}",
-                [
-                    'subject_type' => Lead::class,
-                    'subject_id' => $lead->id,
-                    'lead_id' => $lead->id,
-                ]
-            );
-        }
-
         return back()->with('success', 'Activity recorded successfully.');
     }
 
-    /**
-     * Mark an assigned Follow-Up task as Completed and award qualifying Gamification credit.
-     */
-    public function completeFollowUp(Request $request, \App\Models\FollowUp $followUp): RedirectResponse|\Illuminate\Http\JsonResponse
+    public function completeFollowUp(Request $request, FollowUp $followUp): RedirectResponse|JsonResponse
     {
         $user = Auth::user();
         if (!$user->isAdmin() && (int) $followUp->assigned_to !== (int) $user->id) {
@@ -528,25 +472,11 @@ class LeadController extends Controller
                 'completed_at' => now(),
             ]);
 
-            $followUp->loadMissing('lead');
-
             AuditService::log('followup_completed', $followUp, ['status' => 'pending'], [
                 'status' => 'completed',
                 'completed_by' => $user->name,
                 'lead_id' => $followUp->lead_id,
             ], $user);
-
-            app(\App\Services\GamificationService::class)->recordEvent(
-                $user,
-                'followup_completed',
-                "followup_completed:{$followUp->id}",
-                "Completed follow-up: " . ($followUp->title ?: ($followUp->lead?->business_name ?? 'Task #' . $followUp->id)),
-                [
-                    'subject_type' => \App\Models\FollowUp::class,
-                    'subject_id' => $followUp->id,
-                    'lead_id' => $followUp->lead_id,
-                ]
-            );
         }
 
         if ($request->wantsJson()) {
@@ -563,27 +493,21 @@ class LeadController extends Controller
             abort(403);
         }
 
-        // Terminal & compliance-locked statuses cannot be overwritten directly by non-Admin users
         if (!$user->isAdmin() && in_array($lead->status, ['dnc', 'deal_won'], true)) {
-            abort(403, 'This lead is locked in a terminal compliance/client status and cannot be modified directly.');
+            abort(403, 'This lead is locked in a terminal status and cannot be modified directly.');
         }
 
-        // Enforce Book Meeting lock for Bookers: once in Book Meeting, calling status stays locked
-        if ($user->isBooker() && $lead->isInBookMeetingColumn()) {
-            return back()->withErrors([
-                'status' => 'This lead is locked in Book Meeting and cannot be moved to another calling status.',
-            ]);
-        }
-
-        $allowedStatuses = $user->isBooker()
-            ? ['new', 'contacted', 'interested', 'follow_up_required', 'not_interested']
-            : ['new', 'contacted', 'meeting_scheduled', 'meeting_completed', 'interested', 'follow_up_required', 'demo_requested', 'demo_scheduled', 'proposal_requested', 'proposal_sent', 'negotiation', 'deal_lost', 'not_interested'];
+        $allowedStatuses = [
+            'new', 'contacted', 'meeting_scheduled', 'meeting_completed', 'interested',
+            'follow_up_required', 'demo_requested', 'demo_scheduled', 'proposal_requested',
+            'proposal_sent', 'negotiation', 'deal_lost', 'not_interested',
+        ];
 
         $validated = $request->validate([
             'status' => ['required', 'string', 'in:' . implode(',', $allowedStatuses)],
             'notes' => ['nullable', 'string'],
         ], [
-            'status.in' => 'Invalid or unauthorized status transition. Deals can only be marked Won through Admin Deal Closure approval, and DNC must be added through the DNC Registry.',
+            'status.in' => 'Invalid status. Deals are closed as Won ONLY when the Client Payment Receipt is attached on a submitted Deal.',
         ]);
 
         $newStatus = $validated['status'];
@@ -602,6 +526,7 @@ class LeadController extends Controller
 
         $oldStatus = $lead->status;
         $isLockedInBookMeeting = $lead->isInBookMeetingColumn();
+
         DB::transaction(function () use ($lead, $user, $oldStatus, $newStatus, $validated, $isLockedInBookMeeting) {
             $updates = ['status' => $newStatus];
             $columnKeyMap = [
@@ -625,9 +550,7 @@ class LeadController extends Controller
                 'contact_date' => now(),
             ]);
 
-            AuditService::log('lead_status_updated', $lead, [
-                'status' => $oldStatus,
-            ], [
+            AuditService::log('lead_status_updated', $lead, ['status' => $oldStatus], [
                 'business_name' => $lead->business_name,
                 'status' => $newStatus,
                 'notes' => $validated['notes'] ?? null,
@@ -635,12 +558,6 @@ class LeadController extends Controller
         });
 
         $this->notificationService->notifyLeadStatusChanged($lead, $oldStatus, $newStatus, $user);
-
-        if (in_array($newStatus, ['demo_requested', 'proposal_requested'], true)) {
-            $this->clickUpService->dispatchEvent($newStatus, $lead, [
-                'notes' => $validated['notes'] ?? null,
-            ]);
-        }
 
         return back()->with('success', 'Status updated successfully.');
     }

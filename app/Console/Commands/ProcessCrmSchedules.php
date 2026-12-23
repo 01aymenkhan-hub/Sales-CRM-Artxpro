@@ -6,7 +6,6 @@ use App\Jobs\SendMeetingReminderJob;
 use App\Models\FollowUp;
 use App\Models\MeetingReminder;
 use App\Services\AchievementService;
-use App\Services\GamificationService;
 use App\Services\LeadOwnershipService;
 use App\Services\LeaderboardService;
 use App\Services\NotificationService;
@@ -17,7 +16,7 @@ use Illuminate\Console\Command;
 class ProcessCrmSchedules extends Command
 {
     protected $signature = 'crm:process-schedules';
-    protected $description = 'Process two-month ownership expiries, not-interested restriction expiries, pending meeting reminders, leaderboard snapshots, automated achievements, and periodic performance reports';
+    protected $description = 'Process two-month ownership expiries, not-interested restriction expiries, pending meeting reminders, leaderboard snapshots, automated milestone achievements, and periodic performance reports';
 
     public function handle(
         LeadOwnershipService $ownershipService,
@@ -27,17 +26,17 @@ class ProcessCrmSchedules extends Command
         NotificationService $notificationService,
         PerformanceReportService $performanceReportService
     ): int {
-        $this->info('Starting CRM Scheduled Processing...');
+        $this->info('Starting SalesCRM ArtxPro Scheduled Processing...');
 
         // 1. Evaluate expired Not Interested restrictions
         $releasedNI = $notInterestedService->releaseExpiredRestrictions();
         $this->info("Released {$releasedNI} expired Not Interested restrictions.");
 
-        // 2. Evaluate expired Booker ownerships (Two-Month Rule with active activity retention)
+        // 2. Evaluate expired Sales Person ownerships (Two-Month Rule with active activity retention)
         $releasedOwners = $ownershipService->evaluateExpiredOwnerships();
         $this->info("Evaluated two-month ownership rule. Released {$releasedOwners} unworked leads.");
 
-        // 3. Dispatch pending meeting reminders
+        // 3. Dispatch pending meeting reminders (24h & 30m — in-app + Slack)
         $pendingReminders = MeetingReminder::where('status', 'pending')
             ->where('scheduled_at_utc', '<=', now())
             ->get();
@@ -49,7 +48,7 @@ class ProcessCrmSchedules extends Command
         }
         $this->info("Dispatched {$reminderCount} meeting reminder jobs.");
 
-        // 3b. Send due follow-up reminders (idempotent per day via dedupe_key)
+        // 3b. Send due follow-up reminders
         $dueFollowUps = FollowUp::with(['lead', 'assignedUser'])
             ->where('status', 'pending')
             ->whereNotNull('due_date')
@@ -67,16 +66,15 @@ class ProcessCrmSchedules extends Command
         $monthlySnaps = $leaderboardService->captureSnapshots('monthly');
         $this->info("Updated leaderboard snapshots (weekly: {$weeklySnaps}, monthly: {$monthlySnaps}).");
 
-        // 5. Automatically evaluate verified achievements, missions & levels for active Bookers & Closers
+        // 5. Evaluate verified point-free milestone achievements for active Sales Persons
         $unlocked = $achievementService->evaluateAllUsers();
-        $gamUnlocked = app(GamificationService::class)->evaluateAllUsers();
-        $this->info("Evaluated achievements across team. Unlocked {$unlocked} new achievements and {$gamUnlocked} gamification milestones.");
+        $this->info("Evaluated milestone achievements across team. Unlocked {$unlocked} new badges.");
 
-        // 6. Generate completed daily, weekly, and monthly individual Booker & Closer reports (strictly idempotent)
+        // 6. Generate completed daily, weekly, and monthly individual Sales Person performance reports
         $reportSummary = $performanceReportService->generateAllCompletedReports();
         $this->info("Periodic reports: {$reportSummary['created']} created, {$reportSummary['delivered']} delivered to Sales Head.");
 
-        $this->info('CRM Scheduled Processing Completed Successfully.');
+        $this->info('SalesCRM ArtxPro Scheduled Processing Completed Successfully.');
         return Command::SUCCESS;
     }
 }

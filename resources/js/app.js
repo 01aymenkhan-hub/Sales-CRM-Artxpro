@@ -25,17 +25,14 @@ window.refreshIcons = () => {
  */
 window.crmChartTheme = () => {
     const active = getActiveTheme();
-    const dark = active === 'dark' || active === 'gamification';
-    const isGam = active === 'gamification';
+    const dark = active === 'dark';
     return {
         themeName: active,
         mode: dark ? 'dark' : 'light',
-        textColor: isGam ? '#96AAC4' : (dark ? '#94A3B8' : '#64748B'),
-        gridColor: isGam ? 'rgba(148, 179, 219, 0.12)' : (dark ? '#1F2D49' : '#E2E8F0'),
+        textColor: dark ? '#94A3B8' : '#64748B',
+        gridColor: dark ? '#1F2D49' : '#E2E8F0',
         bg: 'transparent',
-        palette: isGam
-            ? ['#2563EB', '#F5C76B', '#60A5FA', '#10B981', '#F43F5E', '#38BDF8']
-            : ['#365CF5', '#7C5CFC', '#13B8A6', '#F59E0B', '#F43F5E', '#0EA5E9'],
+        palette: ['#365CF5', '#13B8A6', '#7C5CFC', '#F59E0B', '#F43F5E', '#0EA5E9'],
     };
 };
 
@@ -269,15 +266,14 @@ function initProgressRings() {
 }
 
 /**
- * 3-Theme Switcher (Light | Dark | Gamification)
- * Instant client-side DOM update preserving current page/filters/view state + DB/Session persistence + Live ApexCharts re-theme
+ * Light / Dark Theme Switcher
  */
 window.applyCrmTheme = (themeName, persistUrl = null) => {
-    const allowed = ['light', 'dark', 'gamification'];
+    const allowed = ['light', 'dark'];
     const next = allowed.includes(themeName) ? themeName : 'light';
     const html = document.documentElement;
     html.setAttribute('data-theme', next);
-    html.classList.toggle('dark', next === 'dark' || next === 'gamification');
+    html.classList.toggle('dark', next === 'dark');
 
     document.querySelectorAll('[data-theme-select]').forEach((el) => {
         const isActive = el.getAttribute('data-theme-select') === next;
@@ -303,7 +299,6 @@ window.applyCrmTheme = (themeName, persistUrl = null) => {
 };
 
 function initThemeToggle() {
-    // 3-way segmented theme buttons
     document.querySelectorAll('[data-theme-select]').forEach((btn) => {
         btn.addEventListener('click', () => {
             const theme = btn.getAttribute('data-theme-select') || 'light';
@@ -312,7 +307,6 @@ function initThemeToggle() {
         });
     });
 
-    // Legacy 2-way toggle button fallback if present on any guest/auxiliary view
     document.querySelectorAll('[data-theme-toggle]').forEach((btn) => {
         btn.addEventListener('click', () => {
             const current = getActiveTheme();
@@ -322,94 +316,6 @@ function initThemeToggle() {
         });
     });
 }
-
-/**
- * Interactive Mission Detail Modal Loader ([data-mission-url])
- */
-window.openMissionDetailModal = (url) => {
-    const modal = document.getElementById('crm-mission-detail-modal');
-    const body = document.getElementById('crm-mission-detail-body');
-    if (!modal || !body) return;
-
-    body.innerHTML = `<div class="py-10 text-center text-xs" style="color: var(--text-muted);">Loading mission progress &amp; contributing CRM activity...</div>`;
-    window.crmModal.open('crm-mission-detail-modal');
-
-    fetch(url, { headers: { Accept: 'application/json' } })
-        .then((res) => res.json())
-        .then((data) => {
-            if (!data.success || !data.mission) {
-                throw new Error('Could not load mission details.');
-            }
-            const m = data.mission;
-            const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-            const statusBadge = m.is_completed
-                ? `<span class="crm-badge badge-emerald">Completed${m.completed_at ? ' · ' + esc(m.completed_at) : ''}</span>`
-                : `<span class="crm-badge badge-blue">In Progress · ${esc(m.remaining)} remaining</span>`;
-
-            const contribHtml = (m.contributing_events && m.contributing_events.length > 0)
-                ? m.contributing_events.map((ev) => `
-                    <div class="p-2.5 rounded-xl crm-subtle border crm-border flex items-center justify-between gap-2 text-xs">
-                        <div class="min-w-0">
-                            <div class="font-semibold truncate" style="color: var(--text-primary);">${esc(ev.summary)}</div>
-                            <div class="text-[11px]" style="color: var(--text-muted);">${esc(ev.occurred_label || '')}</div>
-                        </div>
-                        ${ev.points > 0 ? `<span class="crm-badge badge-amber flex-shrink-0">+${Number(ev.points)} pts</span>` : ''}
-                    </div>
-                `).join('')
-                : `<div class="p-4 rounded-xl crm-subtle border crm-border text-center text-xs" style="color: var(--text-muted);">No qualifying CRM activity recorded for this mission window yet.</div>`;
-
-            body.innerHTML = `
-                <div class="space-y-4">
-                    <div class="flex items-start justify-between gap-3">
-                        <div>
-                            <div class="flex items-center gap-2 flex-wrap">
-                                <span class="crm-badge badge-purple">${esc(m.period_label)} Mission</span>
-                                ${statusBadge}
-                            </div>
-                            <h3 class="font-display font-extrabold text-lg mt-2" style="color: var(--text-primary);">${esc(m.title)}</h3>
-                            ${m.description ? `<p class="text-xs mt-1" style="color: var(--text-secondary);">${esc(m.description)}</p>` : ''}
-                        </div>
-                        <div class="text-right flex-shrink-0">
-                            <div class="font-display font-extrabold text-2xl text-[#365CF5]">${Number(m.progress_pct)}%</div>
-                            <div class="text-[11px]" style="color: var(--text-muted);">${Number(m.current_value)} / ${Number(m.target_value)} ${esc(m.event_unit)}</div>
-                        </div>
-                    </div>
-
-                    <div class="crm-progress-track !h-2.5">
-                        <div class="crm-progress-fill ${m.is_completed ? 'bg-gradient-to-r from-emerald-500 to-teal-400' : 'bg-gradient-to-r from-[#365CF5] to-[#7C5CFC]'}" style="width: ${Number(m.progress_pct)}%;"></div>
-                    </div>
-
-                    <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
-                        <div class="p-2.5 rounded-xl crm-subtle border crm-border">
-                            <span class="text-[10px] font-bold uppercase block" style="color: var(--text-muted);">Qualifying Activity</span>
-                            <strong class="mt-0.5 block">${esc(m.event_label)}</strong>
-                        </div>
-                        <div class="p-2.5 rounded-xl crm-subtle border crm-border">
-                            <span class="text-[10px] font-bold uppercase block" style="color: var(--text-muted);">Bonus Award</span>
-                            <strong class="mt-0.5 block text-amber-600 dark:text-amber-400">+${Number(m.reward_points)} pts</strong>
-                        </div>
-                        <div class="p-2.5 rounded-xl crm-subtle border crm-border">
-                            <span class="text-[10px] font-bold uppercase block" style="color: var(--text-muted);">Badge / Title</span>
-                            <strong class="mt-0.5 block">${esc(m.badge_name || m.profile_title || '—')}</strong>
-                        </div>
-                        <div class="p-2.5 rounded-xl crm-subtle border crm-border">
-                            <span class="text-[10px] font-bold uppercase block" style="color: var(--text-muted);">Internal Reward</span>
-                            <strong class="mt-0.5 block">${esc(m.reward_label || '—')}</strong>
-                        </div>
-                    </div>
-
-                    <div>
-                        <h4 class="font-display font-bold text-xs uppercase tracking-wider mb-2" style="color: var(--text-muted);">Contributing CRM Activity (${m.contributing_events?.length || 0})</h4>
-                        <div class="space-y-2 max-h-56 overflow-y-auto">${contribHtml}</div>
-                    </div>
-                </div>
-            `;
-            window.refreshIcons();
-        })
-        .catch(() => {
-            body.innerHTML = `<div class="p-4 text-center text-xs text-rose-500">Unable to load mission details right now.</div>`;
-        });
-};
 
 /**
  * Password Show / Hide Eye Toggle Buttons ([data-password-toggle])

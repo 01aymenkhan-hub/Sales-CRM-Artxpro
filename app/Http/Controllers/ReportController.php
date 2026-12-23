@@ -8,6 +8,7 @@ use App\Models\DncRecord;
 use App\Models\Lead;
 use App\Models\Meeting;
 use App\Models\PerformanceReport;
+use App\Models\SystemSetting;
 use App\Models\Target;
 use App\Models\User;
 use App\Services\AuditService;
@@ -48,119 +49,61 @@ class ReportController extends Controller
     public function index(Request $request): View
     {
         $user = Auth::user();
+        $currency = SystemSetting::get('default_currency', 'PKR');
 
         $startDate = $this->parseDateOrDefault($request->input('start_date'), now()->subDays(30)->startOfDay(), false);
         $endDate = $this->parseDateOrDefault($request->input('end_date'), now()->endOfDay(), true);
 
-        // 1. Booker Performance Stats
-        $bookersQuery = User::whereHas('role', fn($q) => $q->where('name', 'booker'));
-        if ($user->isBooker()) {
-            $bookersQuery->where('id', $user->id);
-        } elseif ($user->isCloser()) {
-            $bookersQuery->whereRaw('1 = 0');
+        // Unified Sales Person Performance Breakdown (with New vs Existing Client Revenue Split)
+        $teamQuery = User::whereHas('role', fn($q) => $q->where('name', 'sales_person'));
+        if ($user->isSalesPerson()) {
+            $teamQuery->where('id', $user->id);
         }
 
-        $bookers = $bookersQuery->get()->map(function ($booker) use ($startDate, $endDate) {
-            $totalLeads = Lead::where('assigned_booker_id', $booker->id)->whereBetween('created_at', [$startDate, $endDate])->count();
-            $contacted = Lead::where('assigned_booker_id', $booker->id)->whereNotNull('last_contact_date')->whereBetween('created_at', [$startDate, $endDate])->count();
-            $meetingsBooked = Meeting::where('booked_by_id', $booker->id)->where('status', '!=', 'cancelled')->whereBetween('created_at', [$startDate, $endDate])->count();
-            $meetingsHeld = Meeting::where('booked_by_id', $booker->id)
+        $salesTeamStats = $teamQuery->orderBy('name')->get()->map(function (User $person) use ($startDate, $endDate) {
+            $totalLeads = Lead::where(fn($q) => $q->where('assigned_sales_person_id', $person->id)->orWhere('assigned_booker_id', $person->id))
+                ->whereBetween('created_at', [$startDate, $endDate])->count();
+
+            $meetingsBooked = Meeting::where(fn($q) => $q->where('sales_person_id', $person->id)->orWhere('booked_by_id', $person->id))
+                ->where('status', '!=', 'cancelled')
+                ->whereBetween('created_at', [$startDate, $endDate])->count();
+
+            $meetingsHeld = Meeting::where(fn($q) => $q->where('sales_person_id', $person->id)->orWhere('closer_id', $person->id))
                 ->whereBetween('scheduled_start_utc', [$startDate, $endDate])
-                ->whereHas('attendance', fn($q) => $q->where('overall_status', 'meeting_held'))
-                ->count();
-            $noShows = Meeting::where('booked_by_id', $booker->id)
-                ->whereBetween('scheduled_start_utc', [$startDate, $endDate])
-                ->whereHas('attendance', fn($q) => $q->where('overall_status', 'client_no_show'))
+                ->whereHas('attendance', fn($q) => $q->where('overall_status', 'meeting_held')->orWhere('closer_attended', true))
                 ->count();
 
-            $convRate = $totalLeads > 0 ? round(($meetingsBooked / $totalLeads) * 100, 1) : 0;
-            $noShowRate = $meetingsBooked > 0 ? round(($noShows / $meetingsBooked) * 100, 1) : 0;
+            $wonQuery = DealClosureRequest::where(fn($q) => $q->where('sales_person_id', $person->id)->orWhere('closer_id', $person->id))
+                ->won()
+                ->whereBetween('won_at', [$startDate, $endDate]);
+
+            $dealsWon = (clone $wonQuery)->count();
+            $totalRevenue = (float) (clone $wonQuery)->sum('deal_amount');
+            $newClientRevenue = (float) (clone $wonQuery)->where('client_type', 'new_client')->sum('deal_amount');
+            $existingClientRevenue = (float) (clone $wonQuery)->where('client_type', 'existing_client')->sum('deal_amount');
 
             return [
-                'user' => $booker,
+                'user' => $person,
                 'total_leads' => $totalLeads,
-                'contacted_leads' => $contacted,
                 'meetings_booked' => $meetingsBooked,
                 'meetings_held' => $meetingsHeld,
-                'no_shows' => $noShows,
-                'conversion_rate' => $convRate,
-                'no_show_rate' => $noShowRate,
+                'deals_won' => $dealsWon,
+                'total_revenue' => round($totalRevenue, 2),
+                'new_client_revenue' => round($newClientRevenue, 2),
+                'existing_client_revenue' => round($existingClientRevenue, 2),
+                'conversion_rate' => $totalLeads > 0 ? round(($meetingsBooked / $totalLeads) * 100, 1) : 0.0,
             ];
         });
 
-        // 2. Closer Performance Stats
-        $closersQuery = User::whereHas('role', fn($q) => $q->where('name', 'closer'));
-        if ($user->isCloser()) {
-            $closersQuery->where('id', $user->id);
-        } elseif ($user->isBooker()) {
-            $closersQuery->whereRaw('1 = 0');
-        }
-
-        $closers = $closersQuery->get()->map(function ($closer) use ($startDate, $endDate) {
-            $firstMeetings = Meeting::where('closer_id', $closer->id)
-                ->where('is_first_meeting', true)
-                ->where('status', '!=', 'cancelled')
-                ->whereBetween('scheduled_start_utc', [$startDate, $endDate])
-                ->count();
-
-            $followUpMeetings = Meeting::where('closer_id', $closer->id)
-                ->where('is_first_meeting', false)
-                ->where('status', '!=', 'cancelled')
-                ->whereBetween('scheduled_start_utc', [$startDate, $endDate])
-                ->count();
-
-            $meetingsHeld = Meeting::where('closer_id', $closer->id)
-                ->whereBetween('scheduled_start_utc', [$startDate, $endDate])
-                ->whereHas('attendance', fn($q) => $q->where('overall_status', 'meeting_held'))
-                ->count();
-
-            $noShows = Meeting::where('closer_id', $closer->id)
-                ->whereBetween('scheduled_start_utc', [$startDate, $endDate])
-                ->whereHas('attendance', fn($q) => $q->where('overall_status', 'client_no_show'))
-                ->count();
-
-            $dealsSubmitted = DealClosureRequest::where('closer_id', $closer->id)
-                ->whereBetween('created_at', [$startDate, $endDate])
-                ->count();
-
-            $dealsApproved = DealClosureRequest::where('closer_id', $closer->id)
-                ->where('status', 'admin_approved')
-                ->whereBetween('admin_reviewed_at', [$startDate, $endDate])
-                ->count();
-
-            $totalRevenue = (float) DealClosureRequest::where('closer_id', $closer->id)
-                ->where('status', 'admin_approved')
-                ->whereBetween('admin_reviewed_at', [$startDate, $endDate])
-                ->sum('deal_amount');
-
-            $dealConversion = $firstMeetings > 0 ? round(($dealsApproved / $firstMeetings) * 100, 1) : 0;
-
-            return [
-                'user' => $closer,
-                'first_meetings' => $firstMeetings,
-                'follow_up_meetings' => $followUpMeetings,
-                'meetings_held' => $meetingsHeld,
-                'no_shows' => $noShows,
-                'deals_submitted' => $dealsSubmitted,
-                'deals_approved' => $dealsApproved,
-                'total_revenue' => $totalRevenue,
-                'deal_conversion_rate' => $dealConversion,
-            ];
-        });
-
-        // 3. Role-scoped Totals
+        // Role-scoped Totals
         $leadScope = Lead::whereBetween('created_at', [$startDate, $endDate]);
         $meetingScope = Meeting::where('status', '!=', 'cancelled')->whereBetween('scheduled_start_utc', [$startDate, $endDate]);
-        $dealScope = DealClosureRequest::where('status', 'admin_approved')->whereBetween('admin_reviewed_at', [$startDate, $endDate]);
+        $dealScope = DealClosureRequest::won()->whereBetween('won_at', [$startDate, $endDate]);
 
-        if ($user->isBooker()) {
-            $leadScope->where('assigned_booker_id', $user->id);
-            $meetingScope->where('booked_by_id', $user->id);
-            $dealScope->whereRaw('1 = 0');
-        } elseif ($user->isCloser()) {
-            $leadScope->where('assigned_closer_id', $user->id);
-            $meetingScope->where('closer_id', $user->id);
-            $dealScope->where('closer_id', $user->id);
+        if ($user->isSalesPerson()) {
+            $leadScope->where(fn($q) => $q->where('assigned_sales_person_id', $user->id)->orWhere('assigned_booker_id', $user->id));
+            $meetingScope->where(fn($q) => $q->where('sales_person_id', $user->id)->orWhere('booked_by_id', $user->id));
+            $dealScope->where(fn($q) => $q->where('sales_person_id', $user->id)->orWhere('closer_id', $user->id));
         }
 
         $overallStats = [
@@ -168,49 +111,38 @@ class ReportController extends Controller
             'total_meetings' => $meetingScope->count(),
             'total_deals_won' => $dealScope->count(),
             'total_revenue' => (float) (clone $dealScope)->sum('deal_amount'),
+            'new_client_revenue' => (float) (clone $dealScope)->where('client_type', 'new_client')->sum('deal_amount'),
+            'existing_client_revenue' => (float) (clone $dealScope)->where('client_type', 'existing_client')->sum('deal_amount'),
             'dnc_active' => DncRecord::where('is_active', true)->count(),
-            'already_clients' => AlreadyClient::count(),
+            'already_clients' => $user->isAdmin()
+                ? AlreadyClient::count()
+                : AlreadyClient::where('owner_sales_person_id', $user->id)->count(),
         ];
 
         $charts = $user->isAdmin()
             ? $this->performanceService->getAdminChartData($startDate, $endDate)
-            : ($user->isCloser()
-                ? $this->performanceService->getCloserChartData($user)
-                : $this->performanceService->getBookerChartData($user));
+            : $this->performanceService->getSalesPersonChartData($user);
 
-        return view('reports.index', compact('bookers', 'closers', 'overallStats', 'startDate', 'endDate', 'charts'));
+        return view('reports.index', compact('salesTeamStats', 'overallStats', 'startDate', 'endDate', 'charts', 'currency'));
     }
 
-    /**
-     * Formula-safe CSV export with role scoping, date filters, and mandatory Audit Logging
-     */
     public function exportCsv(Request $request): StreamedResponse
     {
         $user = Auth::user();
-        $defaultType = $user->isBooker() ? 'bookers' : 'closers';
-        $type = $request->input('type', $defaultType);
-        $allowedTypes = ['bookers', 'closers', 'leads', 'meetings', 'deals', 'dnc', 'already_clients', 'targets', 'leaderboard'];
+        $type = $request->input('type', 'sales_team');
+        $allowedTypes = ['sales_team', 'leads', 'meetings', 'deals', 'dnc', 'already_clients', 'targets', 'leaderboard'];
         if (!in_array($type, $allowedTypes, true)) {
-            $type = $defaultType;
+            $type = 'sales_team';
         }
 
-        // Sensitive company-wide registry exports require Admin
-        if (in_array($type, ['dnc', 'already_clients', 'targets'], true) && !$user->isAdmin()) {
-            abort(403, 'Only Admin / Sales Head can export this sensitive report.');
-        }
-
-        // Prevent cross-role data leakage
-        if ($user->isBooker() && in_array($type, ['closers', 'deals'], true)) {
-            abort(403, 'Bookers cannot export Closer performance or Deal revenue reports.');
-        }
-        if ($user->isCloser() && $type === 'bookers') {
-            abort(403, 'Closers cannot export Booker performance reports.');
+        if (in_array($type, ['dnc', 'targets'], true) && !$user->isAdmin()) {
+            abort(403, 'Only Sales Head can export this report.');
         }
 
         $startDate = $this->parseDateOrDefault($request->input('start_date'), now()->subDays(30)->startOfDay(), false);
         $endDate = $this->parseDateOrDefault($request->input('end_date'), now()->endOfDay(), true);
 
-        $filename = "sales_crm_{$type}_report_" . now()->format('Y-m-d') . '.csv';
+        $filename = "salescrm_artxpro_{$type}_" . now()->format('Y-m-d') . '.csv';
 
         AuditService::log('report_exported', null, null, [
             'report_type' => $type,
@@ -221,90 +153,79 @@ class ReportController extends Controller
 
         return response()->streamDownload(function () use ($type, $user, $startDate, $endDate) {
             $handle = fopen('php://output', 'w');
-            $esc = fn($v) => SpreadsheetImportService::escapeForCsvExport((string)$v);
+            $esc = fn($v) => SpreadsheetImportService::escapeForCsvExport((string) $v);
 
-            if ($type === 'bookers') {
-                fputcsv($handle, ['Booker Name', 'Email', 'Total Leads', 'Meetings Booked', 'Meetings Held', 'Client No-Shows', 'Conversion Rate (%)']);
-                $q = User::whereHas('role', fn($q) => $q->where('name', 'booker'));
-                if ($user->isBooker()) {
-                    $q->where('id', $user->id);
-                }
-                foreach ($q->get() as $b) {
-                    $total = Lead::where('assigned_booker_id', $b->id)->whereBetween('created_at', [$startDate, $endDate])->count();
-                    $booked = Meeting::where('booked_by_id', $b->id)->where('status', '!=', 'cancelled')->whereBetween('created_at', [$startDate, $endDate])->count();
-                    $held = Meeting::where('booked_by_id', $b->id)->whereBetween('scheduled_start_utc', [$startDate, $endDate])->whereHas('attendance', fn($q) => $q->where('overall_status', 'meeting_held'))->count();
-                    $noShows = Meeting::where('booked_by_id', $b->id)->whereBetween('scheduled_start_utc', [$startDate, $endDate])->whereHas('attendance', fn($q) => $q->where('overall_status', 'client_no_show'))->count();
-                    $conv = $total > 0 ? round(($booked / $total) * 100, 1) : 0;
-                    fputcsv($handle, [$esc($b->name), $esc($b->email), $total, $booked, $held, $noShows, $conv . '%']);
-                }
-            } elseif ($type === 'leads') {
-                fputcsv($handle, ['Business Name', 'Client Name', 'Phone', 'Email', 'Status', 'Booker', 'Closer', 'Created At']);
-                $q = Lead::with(['assignedBooker', 'assignedCloser'])->whereBetween('created_at', [$startDate, $endDate]);
-                if ($user->isBooker()) {
-                    $q->where('assigned_booker_id', $user->id);
-                } elseif ($user->isCloser()) {
-                    $q->where('assigned_closer_id', $user->id);
+            if ($type === 'leads') {
+                fputcsv($handle, ['Company Name', 'Lead Name', 'Designation', 'Contact Number', 'Email', 'Source', 'Client Type', 'Status', 'Sales Person', 'Created At']);
+                $q = Lead::with('assignedSalesPerson')->whereBetween('created_at', [$startDate, $endDate]);
+                if ($user->isSalesPerson()) {
+                    $q->where(fn($s) => $s->where('assigned_sales_person_id', $user->id)->orWhere('assigned_booker_id', $user->id));
                 }
                 foreach ($q->cursor() as $l) {
                     fputcsv($handle, [
                         $esc($l->business_name),
                         $esc($l->client_name),
+                        $esc($l->designation),
                         $esc($l->phone),
                         $esc($l->email),
+                        $esc($l->source_of_lead),
+                        $esc($l->client_type),
                         $esc($l->status),
-                        $esc($l->assignedBooker?->name ?? 'Unassigned'),
-                        $esc($l->assignedCloser?->name ?? 'Unassigned'),
+                        $esc($l->assignedSalesPerson?->name ?? 'Pool'),
                         $l->created_at?->toDateTimeString(),
                     ]);
                 }
             } elseif ($type === 'meetings') {
-                fputcsv($handle, ['Title', 'Business Name', 'Booked By', 'Closer', 'Start (UTC)', 'Status', 'Attendance', 'Outcome']);
-                $q = Meeting::with(['lead', 'bookedBy', 'closer', 'attendance', 'outcome'])->whereBetween('scheduled_start_utc', [$startDate, $endDate]);
-                if ($user->isBooker()) {
-                    $q->where('booked_by_id', $user->id);
-                } elseif ($user->isCloser()) {
-                    $q->where('closer_id', $user->id);
+                fputcsv($handle, ['Title', 'Mode', 'Company', 'Sales Person', 'Sales Head', 'Start (PKT)', 'Location / Zoom', 'Status', 'Attendance']);
+                $q = Meeting::with(['lead', 'salesPerson', 'salesHead', 'attendance'])->whereBetween('scheduled_start_utc', [$startDate, $endDate]);
+                if ($user->isSalesPerson()) {
+                    $q->where(fn($s) => $s->where('sales_person_id', $user->id)->orWhere('booked_by_id', $user->id));
                 }
                 foreach ($q->cursor() as $m) {
                     fputcsv($handle, [
                         $esc($m->title),
+                        $esc(ucfirst($m->meeting_mode ?: 'online')),
                         $esc($m->lead?->business_name),
-                        $esc($m->bookedBy?->name),
-                        $esc($m->closer?->name),
-                        $m->scheduled_start_utc?->toDateTimeString(),
+                        $esc(($m->salesPerson ?? $m->closer)?->name),
+                        $esc($m->salesHead?->name),
+                        $m->getLocalStart('Asia/Karachi')->format('Y-m-d g:i A'),
+                        $esc($m->isPhysical() ? $m->location_address : ($m->zoom_join_url ?: 'Zoom')),
                         $esc($m->status),
                         $esc($m->attendance?->overall_status ?? 'pending'),
-                        $esc($m->outcome?->outcome ?? 'pending'),
                     ]);
                 }
             } elseif ($type === 'deals') {
-                fputcsv($handle, ['Deal Title', 'Client Business', 'Closer', 'Amount', 'Currency', 'Status', 'Reviewed At']);
-                $q = DealClosureRequest::with(['lead', 'closer'])->whereBetween('created_at', [$startDate, $endDate]);
-                if ($user->isCloser()) {
-                    $q->where('closer_id', $user->id);
-                } elseif ($user->isBooker()) {
-                    $q->whereRaw('1 = 0');
+                fputcsv($handle, ['Deal Title', 'Company', 'Client Type', 'Service', 'Sales Person', 'Amount', 'Currency', 'Status', 'Won At']);
+                $q = DealClosureRequest::with(['lead', 'salesPerson', 'service'])->whereBetween('created_at', [$startDate, $endDate]);
+                if ($user->isSalesPerson()) {
+                    $q->where(fn($s) => $s->where('sales_person_id', $user->id)->orWhere('closer_id', $user->id));
                 }
                 foreach ($q->cursor() as $d) {
                     fputcsv($handle, [
                         $esc($d->deal_title),
                         $esc($d->lead?->business_name),
-                        $esc($d->closer?->name),
-                        number_format((float)$d->deal_amount, 2, '.', ''),
+                        $esc($d->client_type),
+                        $esc($d->service?->name ?? 'General'),
+                        $esc(($d->salesPerson ?? $d->closer)?->name),
+                        number_format((float) $d->deal_amount, 2, '.', ''),
                         $esc($d->currency),
                         $esc($d->status),
-                        $d->admin_reviewed_at?->toDateTimeString() ?? 'Pending',
+                        $d->won_at?->toDateTimeString() ?? 'Awaiting Receipt',
                     ]);
                 }
             } elseif ($type === 'dnc') {
-                fputcsv($handle, ['Business Name', 'Phone', 'Email', 'Reason', 'Added By', 'Added At']);
+                fputcsv($handle, ['Company Name', 'Phone', 'Email', 'Reason', 'Added By', 'Added At']);
                 foreach (DncRecord::with('addedByUser')->where('is_active', true)->cursor() as $dnc) {
                     fputcsv($handle, [$esc($dnc->business_name), $esc($dnc->phone), $esc($dnc->email), $esc($dnc->reason), $esc($dnc->addedByUser?->name), $dnc->added_at?->toDateTimeString()]);
                 }
             } elseif ($type === 'already_clients') {
-                fputcsv($handle, ['Business Name', 'Client Name', 'Phone', 'Email', 'Approved Amount', 'Currency', 'Approved At']);
-                foreach (AlreadyClient::cursor() as $ac) {
-                    fputcsv($handle, [$esc($ac->business_name), $esc($ac->client_name), $esc($ac->phone), $esc($ac->email), number_format((float)$ac->approved_deal_amount, 2, '.', ''), $esc($ac->currency), $ac->approved_at?->toDateTimeString()]);
+                fputcsv($handle, ['Company Name', 'Client Name', 'Owner', 'Phone', 'Email', 'Lifetime Revenue', 'Currency']);
+                $q = AlreadyClient::with('owner');
+                if ($user->isSalesPerson()) {
+                    $q->where('owner_sales_person_id', $user->id);
+                }
+                foreach ($q->cursor() as $ac) {
+                    fputcsv($handle, [$esc($ac->business_name), $esc($ac->client_name), $esc($ac->owner?->name), $esc($ac->phone), $esc($ac->email), number_format($ac->totalLifetimeValue(), 2, '.', ''), $esc($ac->currency)]);
                 }
             } elseif ($type === 'targets') {
                 fputcsv($handle, ['Target Title', 'Scope', 'Metric', 'Period', 'Target Value', 'Current Value', 'Completion (%)', 'Status']);
@@ -313,26 +234,25 @@ class ReportController extends Controller
                     fputcsv($handle, [$esc($t->title), $esc($t->scope_type), $esc($t->metricLabel()), $t->period_start->format('Y-m-d') . ' to ' . $t->period_end->format('Y-m-d'), $eval['target'], $eval['current'], $eval['percentage'] . '%', $esc($t->status)]);
                 }
             } elseif ($type === 'leaderboard') {
-                fputcsv($handle, ['Rank', 'Name', 'Role', 'Performance Score', 'Target Completion (%)', 'Key Metric']);
-                foreach ($this->leaderboardService->getOverallLeaderboard($startDate, $endDate) as $row) {
-                    fputcsv($handle, [$row['rank'], $esc($row['name']), $esc($row['role']), $row['performance_score'], $row['target_completion_pct'] . '%', $esc($row['primary_metric_label'] . ': ' . $row['primary_metric_value'])]);
+                fputcsv($handle, ['Rank', 'Sales Person', 'Performance Score', 'Target Completion (%)', 'Revenue Won', 'Deals & Meetings']);
+                foreach ($this->leaderboardService->getSalesPersonLeaderboard($startDate, $endDate) as $row) {
+                    fputcsv($handle, [$row['rank'], $esc($row['name']), $row['performance_score'], $row['target_completion_pct'] . '%', $esc($row['primary_metric_value']), $esc($row['secondary_metric_value'])]);
                 }
             } else {
-                // closers default
-                fputcsv($handle, ['Closer Name', 'Email', 'First Meetings', 'Follow-up Meetings', 'Meetings Held', 'Deals Submitted', 'Deals Approved', 'Revenue ($)', 'Conversion (%)']);
-                $q = User::whereHas('role', fn($q) => $q->where('name', 'closer'));
-                if ($user->isCloser()) {
+                fputcsv($handle, ['Sales Person', 'Email', 'Leads', 'Meetings Booked', 'Meetings Held', 'Deals Won', 'New Client Revenue', 'Existing Client Revenue', 'Total Revenue']);
+                $q = User::whereHas('role', fn($q) => $q->where('name', 'sales_person'));
+                if ($user->isSalesPerson()) {
                     $q->where('id', $user->id);
                 }
-                foreach ($q->get() as $c) {
-                    $first = Meeting::where('closer_id', $c->id)->where('is_first_meeting', true)->where('status', '!=', 'cancelled')->whereBetween('scheduled_start_utc', [$startDate, $endDate])->count();
-                    $follow = Meeting::where('closer_id', $c->id)->where('is_first_meeting', false)->where('status', '!=', 'cancelled')->whereBetween('scheduled_start_utc', [$startDate, $endDate])->count();
-                    $held = Meeting::where('closer_id', $c->id)->whereBetween('scheduled_start_utc', [$startDate, $endDate])->whereHas('attendance', fn($q) => $q->where('overall_status', 'meeting_held'))->count();
-                    $sub = DealClosureRequest::where('closer_id', $c->id)->whereBetween('created_at', [$startDate, $endDate])->count();
-                    $app = DealClosureRequest::where('closer_id', $c->id)->where('status', 'admin_approved')->whereBetween('admin_reviewed_at', [$startDate, $endDate])->count();
-                    $rev = DealClosureRequest::where('closer_id', $c->id)->where('status', 'admin_approved')->whereBetween('admin_reviewed_at', [$startDate, $endDate])->sum('deal_amount');
-                    $conv = $first > 0 ? round(($app / $first) * 100, 1) : 0;
-                    fputcsv($handle, [$esc($c->name), $esc($c->email), $first, $follow, $held, $sub, $app, number_format((float)$rev, 2, '.', ''), $conv . '%']);
+                foreach ($q->get() as $p) {
+                    $leads = Lead::where(fn($s) => $s->where('assigned_sales_person_id', $p->id)->orWhere('assigned_booker_id', $p->id))->whereBetween('created_at', [$startDate, $endDate])->count();
+                    $booked = Meeting::where(fn($s) => $s->where('sales_person_id', $p->id)->orWhere('booked_by_id', $p->id))->where('status', '!=', 'cancelled')->whereBetween('created_at', [$startDate, $endDate])->count();
+                    $held = Meeting::where(fn($s) => $s->where('sales_person_id', $p->id)->orWhere('closer_id', $p->id))->whereBetween('scheduled_start_utc', [$startDate, $endDate])->whereHas('attendance', fn($a) => $a->where('overall_status', 'meeting_held')->orWhere('closer_attended', true))->count();
+                    $wonQ = DealClosureRequest::where(fn($s) => $s->where('sales_person_id', $p->id)->orWhere('closer_id', $p->id))->won()->whereBetween('won_at', [$startDate, $endDate]);
+                    $won = (clone $wonQ)->count();
+                    $newRev = (float) (clone $wonQ)->where('client_type', 'new_client')->sum('deal_amount');
+                    $exRev = (float) (clone $wonQ)->where('client_type', 'existing_client')->sum('deal_amount');
+                    fputcsv($handle, [$esc($p->name), $esc($p->email), $leads, $booked, $held, $won, number_format($newRev, 2, '.', ''), number_format($exRev, 2, '.', ''), number_format($newRev + $exRev, 2, '.', '')]);
                 }
             }
 
@@ -342,12 +262,10 @@ class ReportController extends Controller
         ]);
     }
 
-    /**
-     * Printable PDF-ready executive report view (strictly role-scoped)
-     */
     public function printReport(Request $request): View
     {
         $user = Auth::user();
+        $currency = SystemSetting::get('default_currency', 'PKR');
         $startDate = $this->parseDateOrDefault($request->input('start_date'), now()->subDays(30)->startOfDay(), false);
         $endDate = $this->parseDateOrDefault($request->input('end_date'), now()->endOfDay(), true);
 
@@ -358,35 +276,25 @@ class ReportController extends Controller
 
         $leadScope = Lead::whereBetween('created_at', [$startDate, $endDate]);
         $meetingScope = Meeting::where('status', '!=', 'cancelled')->whereBetween('scheduled_start_utc', [$startDate, $endDate]);
-        $dealScope = DealClosureRequest::where('status', 'admin_approved')->whereBetween('admin_reviewed_at', [$startDate, $endDate]);
+        $dealScope = DealClosureRequest::won()->whereBetween('won_at', [$startDate, $endDate]);
 
-        if ($user->isBooker()) {
-            $leadScope->where('assigned_booker_id', $user->id);
-            $meetingScope->where('booked_by_id', $user->id);
-            $dealScope->whereRaw('1 = 0');
-            $overallBoard = $this->leaderboardService->getBookerLeaderboard($startDate, $endDate);
-        } elseif ($user->isCloser()) {
-            $leadScope->where('assigned_closer_id', $user->id);
-            $meetingScope->where('closer_id', $user->id);
-            $dealScope->where('closer_id', $user->id);
-            $overallBoard = $this->leaderboardService->getCloserLeaderboard($startDate, $endDate);
-        } else {
-            $overallBoard = $this->leaderboardService->getOverallLeaderboard($startDate, $endDate);
+        if ($user->isSalesPerson()) {
+            $leadScope->where(fn($q) => $q->where('assigned_sales_person_id', $user->id)->orWhere('assigned_booker_id', $user->id));
+            $meetingScope->where(fn($q) => $q->where('sales_person_id', $user->id)->orWhere('booked_by_id', $user->id));
+            $dealScope->where(fn($q) => $q->where('sales_person_id', $user->id)->orWhere('closer_id', $user->id));
         }
 
+        $overallBoard = $this->leaderboardService->getSalesPersonLeaderboard($startDate, $endDate);
         $totalLeads = $leadScope->count();
         $totalMeetings = $meetingScope->count();
         $approvedDeals = $dealScope->count();
         $approvedRevenue = (float) (clone $dealScope)->sum('deal_amount');
+        $newClientRevenue = (float) (clone $dealScope)->where('client_type', 'new_client')->sum('deal_amount');
+        $existingClientRevenue = (float) (clone $dealScope)->where('client_type', 'existing_client')->sum('deal_amount');
 
-        return view('reports.print', compact('startDate', 'endDate', 'overallBoard', 'totalLeads', 'totalMeetings', 'approvedDeals', 'approvedRevenue'));
+        return view('reports.print', compact('startDate', 'endDate', 'overallBoard', 'totalLeads', 'totalMeetings', 'approvedDeals', 'approvedRevenue', 'newClientRevenue', 'existingClientRevenue', 'currency'));
     }
 
-    /**
-     * Individual Daily, Weekly & Monthly Performance Reports
-     * - Bookers & Closers can view ONLY their own reports
-     * - Sales Head (Admin) can view all team reports filtered by person, role, and period
-     */
     public function periodicIndex(Request $request): View
     {
         $user = Auth::user();
@@ -394,18 +302,12 @@ class ReportController extends Controller
 
         $query = PerformanceReport::with('user.role')
             ->orderByDesc('period_start_utc')
-            ->orderBy('role_name')
             ->orderBy('user_id');
 
         if (!$user->isAdmin()) {
             $query->where('user_id', $user->id);
-        } else {
-            if ($request->filled('user_id')) {
-                $query->where('user_id', (int) $request->input('user_id'));
-            }
-            if ($request->filled('role') && in_array($request->input('role'), ['booker', 'closer'], true)) {
-                $query->where('role_name', $request->input('role'));
-            }
+        } elseif ($request->filled('user_id')) {
+            $query->where('user_id', (int) $request->input('user_id'));
         }
 
         if ($request->filled('period_type') && in_array($request->input('period_type'), [
@@ -419,18 +321,12 @@ class ReportController extends Controller
         $reports = $query->paginate(20)->withQueryString();
 
         $teamMembers = $user->isAdmin()
-            ? User::with('role')
-                ->whereHas('role', fn($q) => $q->whereIn('name', ['booker', 'closer']))
-                ->orderBy('name')
-                ->get()
+            ? User::with('role')->whereHas('role', fn($q) => $q->where('name', 'sales_person'))->orderBy('name')->get()
             : collect();
 
         return view('reports.periodic', compact('reports', 'teamMembers', 'reportingTz'));
     }
 
-    /**
-     * Detailed view of a single individual periodic performance report (strictly permission-checked)
-     */
     public function periodicShow(PerformanceReport $report): View
     {
         $user = Auth::user();
@@ -442,9 +338,6 @@ class ReportController extends Controller
         return view('reports.periodic_show', compact('report'));
     }
 
-    /**
-     * Sales Head (Admin) on-demand trigger for completed daily/weekly/monthly reports (strictly idempotent)
-     */
     public function generatePeriodic(Request $request): RedirectResponse
     {
         $user = Auth::user();
@@ -467,6 +360,6 @@ class ReportController extends Controller
         ], $user);
 
         return redirect()->route('reports.periodic')
-            ->with('success', "Periodic reports synced: {$summary['created']} new report(s) created, {$summary['skipped_existing']} already existed, {$summary['delivered']} delivered via notifications.");
+            ->with('success', "Periodic reports synced: {$summary['created']} created, {$summary['skipped_existing']} already existed, {$summary['delivered']} delivered.");
     }
 }

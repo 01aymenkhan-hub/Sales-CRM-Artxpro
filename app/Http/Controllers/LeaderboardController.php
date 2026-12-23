@@ -21,12 +21,9 @@ class LeaderboardController extends Controller
     public function index(Request $request): View
     {
         $user = Auth::user();
-        $board = $request->input('board', 'overall'); // overall, booker, closer
-        if (!in_array($board, ['overall', 'booker', 'closer'], true)) {
-            $board = 'overall';
-        }
+        $board = 'sales_person';
 
-        $period = $request->input('period', 'monthly'); // weekly, monthly, previous_month, custom
+        $period = $request->input('period', 'monthly');
         $startDate = $request->input('start_date');
         $endDate = $request->input('end_date');
 
@@ -36,18 +33,12 @@ class LeaderboardController extends Controller
         $periodLabel = $resolved['label'];
         $periodType = $resolved['period_type'];
 
-        $entries = match ($board) {
-            'booker' => $this->leaderboardService->getBookerLeaderboard($start, $end, $periodType),
-            'closer' => $this->leaderboardService->getCloserLeaderboard($start, $end, $periodType),
-            default => $this->leaderboardService->getOverallLeaderboard($start, $end, $periodType),
-        };
-
+        $entries = $this->leaderboardService->getSalesPersonLeaderboard($start, $end, $periodType);
         $podium = $entries->take(3);
         $myEntry = $entries->firstWhere('user_id', $user->id);
 
-        // Historical leaderboard snapshots (grouped by period)
         $historicalSnapshots = LeaderboardSnapshot::with('user.role')
-            ->where('board_type', $board)
+            ->whereIn('board_type', ['sales_person', 'overall'])
             ->where('rank_position', '<=', 3)
             ->orderBy('period_start', 'desc')
             ->orderBy('rank_position', 'asc')
@@ -68,14 +59,11 @@ class LeaderboardController extends Controller
         ));
     }
 
-    /**
-     * Admin can capture an official historical snapshot and evaluate Top Booker / Top Closer badges
-     */
     public function captureSnapshot(Request $request): RedirectResponse
     {
         $user = Auth::user();
         if (!$user->isAdmin()) {
-            abort(403, 'Only Admin / Sales Head can record official leaderboard snapshots.');
+            abort(403, 'Only Sales Head can record official leaderboard snapshots.');
         }
 
         $periodType = $request->input('period_type', 'monthly');
@@ -92,6 +80,6 @@ class LeaderboardController extends Controller
             'achievements_unlocked' => $unlocked,
         ], $user);
 
-        return back()->with('success', "Captured {$periodType} leaderboard snapshot ({$saved} rankings saved, {$unlocked} new achievements awarded).");
+        return back()->with('success', "Captured {$periodType} leaderboard snapshot ({$saved} rankings saved, {$unlocked} new milestones unlocked).");
     }
 }

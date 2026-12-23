@@ -19,7 +19,6 @@ return Application::configure(basePath: dirname(__DIR__))
                 : array_map('trim', explode(',', (string) $trustedProxiesEnv));
             $middleware->trustProxies(at: $proxies);
         } elseif (env('APP_ENV', 'production') !== 'production') {
-            // Allow local ngrok / dev tunnels in non-production environments; production requires explicit TRUSTED_PROXIES
             $middleware->trustProxies(at: '*');
         }
 
@@ -34,7 +33,8 @@ return Application::configure(basePath: dirname(__DIR__))
             'api.role' => \App\Http\Middleware\ApiCheckRole::class,
         ]);
         $middleware->validateCsrfTokens(except: [
-            'webhooks/clickup',
+            'webhooks/whatsapp',
+            'webhooks/leads/*',
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {

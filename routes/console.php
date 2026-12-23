@@ -10,7 +10,13 @@ Artisan::command('inspire', function () {
 
 Schedule::command('crm:process-schedules')->everyTenMinutes();
 
-// Scheduled individual performance reports (strictly idempotent per person & period in CRM reporting timezone)
+// Day-Shift Automated End-of-Day Sales Reports at 6:30 PM PKT (activity-driven, drafts only)
+Schedule::command('crm:generate-daily-eod-reports')
+    ->dailyAt('18:30')
+    ->timezone('Asia/Karachi')
+    ->withoutOverlapping();
+
+// Scheduled individual periodic performance reports (strictly idempotent per person & period)
 Schedule::command('crm:generate-reports --period=daily')->hourly()->withoutOverlapping();
-Schedule::command('crm:generate-reports --period=weekly')->dailyAt('00:15')->withoutOverlapping();
-Schedule::command('crm:generate-reports --period=monthly')->dailyAt('00:25')->withoutOverlapping();
+Schedule::command('crm:generate-reports --period=weekly')->dailyAt('00:15')->timezone('Asia/Karachi')->withoutOverlapping();
+Schedule::command('crm:generate-reports --period=monthly')->dailyAt('00:25')->timezone('Asia/Karachi')->withoutOverlapping();

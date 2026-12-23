@@ -2,7 +2,7 @@
 
 @section('title', 'Meeting Calendar')
 @section('header_title', 'Interactive Meeting Calendar')
-@section('header_subtitle', auth()->user()->isBooker() ? 'Your in-app CRM calendar: booked meetings, scheduled dates & times, latest statuses, and booking notifications' : 'Multi-timezone schedule view with Zoom quick links & Google Calendar sync status')
+@section('header_subtitle', 'Online (Zoom) & Physical (Google Maps) schedule with Google Calendar sync for Sales Head & Sales Persons')
 
 @section('content')
 <div class="space-y-6 animate-fade-up">
@@ -14,12 +14,12 @@
                 $nextMonth = $currentMonth->copy()->addMonth()->format('Y-m');
             @endphp
             <div class="flex items-center gap-2">
-                <a href="{{ route('calendar.index', ['month' => $prevMonth, 'closer_id' => request('closer_id'), 'status' => request('status')]) }}"
+                <a href="{{ route('calendar.index', ['month' => $prevMonth, 'sales_person_id' => request('sales_person_id'), 'status' => request('status')]) }}"
                    class="p-2 rounded-xl border crm-border hover:bg-slate-100 dark:hover:bg-slate-800 transition">
                     <i data-lucide="chevron-left" class="w-4 h-4"></i>
                 </a>
                 <h2 class="font-display font-extrabold text-base sm:text-lg min-w-[130px] sm:min-w-[165px] text-center">{{ $currentMonth->format('F Y') }}</h2>
-                <a href="{{ route('calendar.index', ['month' => $nextMonth, 'closer_id' => request('closer_id'), 'status' => request('status')]) }}"
+                <a href="{{ route('calendar.index', ['month' => $nextMonth, 'sales_person_id' => request('sales_person_id'), 'status' => request('status')]) }}"
                    class="p-2 rounded-xl border crm-border hover:bg-slate-100 dark:hover:bg-slate-800 transition">
                     <i data-lucide="chevron-right" class="w-4 h-4"></i>
                 </a>
@@ -30,14 +30,19 @@
         <div class="flex flex-wrap items-center gap-2.5">
             <form method="GET" action="{{ route('calendar.index') }}" class="flex flex-wrap items-center gap-2">
                 <input type="hidden" name="month" value="{{ $currentMonth->format('Y-m') }}">
-                @if(auth()->user()->isAdmin() && $closers->isNotEmpty())
-                    <select name="closer_id" onchange="this.form.submit()" class="crm-select !w-auto text-xs py-1.5">
-                        <option value="">All Closers</option>
-                        @foreach($closers as $c)
-                            <option value="{{ $c->id }}" {{ request('closer_id') == $c->id ? 'selected' : '' }}>{{ $c->clean_name }}</option>
+                @if(auth()->user()->isAdmin() && $salesPersons->isNotEmpty())
+                    <select name="sales_person_id" onchange="this.form.submit()" class="crm-select !w-auto text-xs py-1.5">
+                        <option value="">All Sales Persons</option>
+                        @foreach($salesPersons as $sp)
+                            <option value="{{ $sp->id }}" {{ request('sales_person_id') == $sp->id ? 'selected' : '' }}>{{ $sp->clean_name }}</option>
                         @endforeach
                     </select>
                 @endif
+                <select name="meeting_mode" onchange="this.form.submit()" class="crm-select !w-auto text-xs py-1.5">
+                    <option value="">Online &amp; Physical</option>
+                    <option value="online" {{ request('meeting_mode') === 'online' ? 'selected' : '' }}>Online (Zoom)</option>
+                    <option value="physical" {{ request('meeting_mode') === 'physical' ? 'selected' : '' }}>Physical</option>
+                </select>
                 <select name="status" onchange="this.form.submit()" class="crm-select !w-auto text-xs py-1.5">
                     <option value="">All Statuses</option>
                     <option value="confirmed" {{ request('status') === 'confirmed' ? 'selected' : '' }}>Confirmed</option>
@@ -46,22 +51,14 @@
                 </select>
             </form>
 
-            @if(auth()->user()->isBooker())
-                <span class="crm-badge badge-blue py-1.5 px-3">
-                    <i data-lucide="calendar-days" class="w-3.5 h-3.5"></i> In-App CRM Calendar
-                </span>
-            @else
-                <a href="{{ route('integrations.index') }}" class="crm-badge {{ $googleConnected ? 'badge-emerald' : 'badge-amber' }} py-1.5 px-3">
-                    <i data-lucide="calendar-check" class="w-3.5 h-3.5"></i>
-                    {{ $googleConnected ? 'Google Cal Synced' : 'Connect Google Cal' }}
-                </a>
-            @endif
+            <a href="{{ route('integrations.index') }}" class="crm-badge {{ $googleConnected ? 'badge-emerald' : 'badge-amber' }} py-1.5 px-3">
+                <i data-lucide="calendar-check" class="w-3.5 h-3.5"></i>
+                {{ $googleConnected ? 'Google Cal Synced' : 'Connect Google Cal' }}
+            </a>
 
-            @if(!auth()->user()->isCloser())
-                <a href="{{ route('meetings.create') }}" class="btn-primary text-xs py-2">
-                    <i data-lucide="calendar-plus" class="w-3.5 h-3.5"></i> Book First Meeting
-                </a>
-            @endif
+            <a href="{{ route('meetings.create') }}" class="btn-primary text-xs py-2">
+                <i data-lucide="calendar-plus" class="w-3.5 h-3.5"></i> Book Meeting
+            </a>
         </div>
     </div>
 
@@ -200,36 +197,5 @@
             @endforelse
         </div>
     </div>
-
-    @if(auth()->user()->isBooker() && isset($bookerNotifications))
-        <!-- Booker Related Booking & Schedule Notifications -->
-        <div class="crm-card p-5">
-            <div class="flex items-center justify-between mb-4">
-                <div>
-                    <h3 class="font-display font-bold text-base">Recent Booking &amp; Schedule Notifications</h3>
-                    <p class="text-xs mt-0.5" style="color: var(--text-muted);">Live updates on meetings you booked, reschedules, and cancellations ({{ \App\Support\TimezoneHelper::friendlyName($userTz) }})</p>
-                </div>
-                <a href="{{ route('notifications.index') }}" class="text-xs font-semibold text-[#365CF5] hover:underline">All Notifications &rarr;</a>
-            </div>
-            <div class="space-y-2.5">
-                @forelse($bookerNotifications as $notif)
-                    <div class="p-3.5 rounded-xl crm-subtle border crm-border flex items-start justify-between gap-3 text-xs">
-                        <div class="min-w-0">
-                            <div class="font-semibold" style="color: var(--text-primary);">{{ $notif->title }}</div>
-                            <p class="mt-0.5" style="color: var(--text-secondary);">{{ $notif->message }}</p>
-                            <span class="text-[10px] mt-1 inline-block" style="color: var(--text-muted);">
-                                {{ $notif->created_at->copy()->setTimezone($userTz)->format('M d, Y · g:i A T') }}
-                            </span>
-                        </div>
-                        @if($notif->action_url)
-                            <a href="{{ $notif->action_url }}" class="btn-secondary text-[11px] py-1 px-2.5 flex-shrink-0">View</a>
-                        @endif
-                    </div>
-                @empty
-                    <p class="text-xs text-center py-4" style="color: var(--text-muted);">No booking or schedule notifications yet.</p>
-                @endforelse
-            </div>
-        </div>
-    @endif
 </div>
 @endsection

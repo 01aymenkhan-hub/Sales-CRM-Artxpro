@@ -34,18 +34,18 @@ class Target extends Model
     ];
 
     public const METRICS = [
-        // Booker metrics
-        'qualified_leads' => ['label' => 'Qualified Leads', 'role' => 'booker', 'unit' => 'count'],
-        'meetings_booked' => ['label' => 'Meetings Booked', 'role' => 'booker', 'unit' => 'count'],
-        'meeting_conversion' => ['label' => 'Meeting Conversion Rate (%)', 'role' => 'booker', 'unit' => 'percent'],
-        'followup_completion' => ['label' => 'Follow-up Completion', 'role' => 'booker', 'unit' => 'count'],
-        // Closer metrics
-        'meetings_attended' => ['label' => 'Meetings Attended', 'role' => 'closer', 'unit' => 'count'],
-        'followup_meetings' => ['label' => 'Follow-up Meetings Scheduled', 'role' => 'closer', 'unit' => 'count'],
-        'demos' => ['label' => 'Demos Conducted / Scheduled', 'role' => 'closer', 'unit' => 'count'],
-        'proposals' => ['label' => 'Proposals Sent', 'role' => 'closer', 'unit' => 'count'],
-        'deals_won' => ['label' => 'Approved Deals Won', 'role' => 'closer', 'unit' => 'count'],
-        'approved_deal_value' => ['label' => 'Approved Deal Value ($)', 'role' => 'closer', 'unit' => 'currency'],
+        'qualified_leads' => ['label' => 'Qualified Leads', 'role' => 'sales_person', 'unit' => 'count'],
+        'meetings_booked' => ['label' => 'Meetings Booked', 'role' => 'sales_person', 'unit' => 'count'],
+        'meetings_attended' => ['label' => 'Meetings Attended', 'role' => 'sales_person', 'unit' => 'count'],
+        'meeting_conversion' => ['label' => 'Meeting Conversion Rate (%)', 'role' => 'sales_person', 'unit' => 'percent'],
+        'followup_completion' => ['label' => 'Follow-up Completion', 'role' => 'sales_person', 'unit' => 'count'],
+        'followup_meetings' => ['label' => 'Follow-up Meetings Scheduled', 'role' => 'sales_person', 'unit' => 'count'],
+        'demos' => ['label' => 'Demos Conducted / Scheduled', 'role' => 'sales_person', 'unit' => 'count'],
+        'proposals' => ['label' => 'Proposals Sent', 'role' => 'sales_person', 'unit' => 'count'],
+        'deals_won' => ['label' => 'Deals Won (Receipt Confirmed)', 'role' => 'sales_person', 'unit' => 'count'],
+        'approved_deal_value' => ['label' => 'Total Revenue Won', 'role' => 'sales_person', 'unit' => 'currency'],
+        'new_client_revenue' => ['label' => 'New Client Revenue', 'role' => 'sales_person', 'unit' => 'currency'],
+        'existing_client_revenue' => ['label' => 'Existing Client (Upsell) Revenue', 'role' => 'sales_person', 'unit' => 'currency'],
     ];
 
     public function user(): BelongsTo

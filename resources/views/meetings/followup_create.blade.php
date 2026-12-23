@@ -1,74 +1,125 @@
 @extends('layouts.app')
 
-@section('title', 'Schedule Follow-up Meeting')
-@section('header_title', 'Schedule Follow-up Consultation')
-@section('header_subtitle', $lead->business_name . ' — Direct Closer scheduling (Booker attribution preserved)')
+@section('title', 'Book Follow-up Meeting — ' . $lead->business_name)
+@section('header_title', 'Book Follow-up Meeting — ' . $lead->business_name)
+@section('header_subtitle', 'Online Zoom or Physical Google Maps meeting · Sales Head mandatory')
 
 @section('content')
-<div class="max-w-3xl mx-auto animate-fade-up">
-    <div class="crm-card p-6 sm:p-8">
-        <div class="flex items-center justify-between pb-5 border-b crm-border mb-6">
-            <div>
-                <h2 class="font-display font-bold text-lg">Direct Follow-up Session</h2>
-                <p class="text-xs mt-0.5" style="color: var(--text-muted);">Closers can directly book demos, proposal reviews, and negotiations without Admin approval.</p>
-            </div>
-            <a href="{{ route('leads.show', $lead->id) }}" class="btn-secondary text-xs">Back to Client</a>
-        </div>
-
-        <form action="{{ route('meetings.followup.store', $lead->id) }}" method="POST" class="space-y-5">
+<div class="max-w-3xl mx-auto">
+    <div class="crm-card p-6">
+        <form method="POST" action="{{ route('meetings.followup.store', $lead->id) }}" class="space-y-5">
             @csrf
 
-            <div class="p-4 rounded-xl crm-subtle border crm-border flex items-center justify-between">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <label class="p-3.5 rounded-xl border crm-border cursor-pointer flex items-center gap-2.5 text-sm font-bold">
+                    <input type="radio" name="meeting_mode" value="online" checked onchange="toggleFuMode()" class="text-[#365CF5]">
+                    Online Meeting (Zoom)
+                </label>
+                <label class="p-3.5 rounded-xl border crm-border cursor-pointer flex items-center gap-2.5 text-sm font-bold">
+                    <input type="radio" name="meeting_mode" value="physical" onchange="toggleFuMode()" class="text-amber-500">
+                    Physical Meeting (Google Maps)
+                </label>
+            </div>
+
+            <div id="fu-physical-box" class="hidden p-4 rounded-xl border border-amber-300 dark:border-amber-700/60 bg-amber-50/40 dark:bg-amber-950/20 space-y-3">
                 <div>
-                    <div class="font-display font-bold text-sm">{{ $lead->business_name }}</div>
-                    <div class="text-xs mt-0.5" style="color: var(--text-muted);">{{ $lead->phone }} · <x-user-name prefix="Original Booker: " :user="$lead->assignedBooker" role="booker" size="xs" fallback="N/A" /></div>
+                    <label class="crm-label">Meeting Location <span class="text-rose-500">*</span></label>
+                    <input type="text" name="location_address" id="fu_location_address" placeholder="Enter office/plaza address..." class="crm-input">
+                    <input type="hidden" name="location_place_id" id="fu_place_id">
+                    <input type="hidden" name="location_lat" id="fu_lat">
+                    <input type="hidden" name="location_lng" id="fu_lng">
                 </div>
-                <span class="crm-badge badge-purple">Follow-up</span>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                        <label class="crm-label">Floor / Department (Optional)</label>
+                        <input type="text" name="location_details" placeholder="3rd Floor, Room 305" class="crm-input">
+                    </div>
+                    <div>
+                        <label class="crm-label">Google Maps URL (Optional)</label>
+                        <input type="url" name="location_maps_url" id="fu_maps_url" placeholder="Auto-generated if left blank" class="crm-input">
+                    </div>
+                </div>
             </div>
 
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                    <label for="meeting_type" class="crm-label">Session Type <span class="text-rose-500">*</span></label>
-                    <select id="meeting_type" name="meeting_type" required class="crm-select">
-                        <option value="follow_up">General Follow-up</option>
-                        <option value="demo">Product Demo</option>
+                    <label class="crm-label">Follow-up Type *</label>
+                    <select name="meeting_type" required class="crm-select">
+                        <option value="follow_up">Follow-up Discussion</option>
+                        <option value="demo">Product / Portfolio Demo</option>
                         <option value="proposal">Proposal Walkthrough</option>
                         <option value="negotiation">Contract Negotiation</option>
                     </select>
                 </div>
                 <div>
-                    <label for="client_timezone" class="crm-label">Client IANA Timezone <span class="text-rose-500">*</span></label>
-                    <select id="client_timezone" name="client_timezone" required class="crm-select">
-                        @include('partials.timezone-options', ['selected' => old('client_timezone', auth()->user()->timezone ?? 'America/New_York')])
+                    <label class="crm-label">Sales Head (Mandatory) *</label>
+                    <select name="sales_head_id" required class="crm-select">
+                        @foreach($salesHeads as $head)
+                            <option value="{{ $head->id }}">{{ $head->name }}</option>
+                        @endforeach
+                    </select>
+                </div>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                <div>
+                    <label class="crm-label">Date *</label>
+                    <input type="date" name="meeting_date" value="{{ old('meeting_date', now('Asia/Karachi')->addDay()->format('Y-m-d')) }}" required class="crm-input">
+                </div>
+                <div>
+                    <label class="crm-label">Time *</label>
+                    <input type="time" name="meeting_time" value="{{ old('meeting_time', '14:30') }}" required class="crm-input">
+                </div>
+                <div>
+                    <label class="crm-label">Duration</label>
+                    <select name="duration_minutes" class="crm-select">
+                        @foreach([30, 45, 60, 90] as $mins)
+                            <option value="{{ $mins }}" {{ $mins === $defaultDuration ? 'selected' : '' }}>{{ $mins }} min</option>
+                        @endforeach
                     </select>
                 </div>
                 <div>
-                    <label for="meeting_date" class="crm-label">Date <span class="text-rose-500">*</span></label>
-                    <input type="date" id="meeting_date" name="meeting_date" value="{{ old('meeting_date', now()->addDays(2)->format('Y-m-d')) }}" min="{{ now()->format('Y-m-d') }}" required class="crm-input">
-                </div>
-                <div>
-                    <label for="meeting_time" class="crm-label">Start Time (Client Local) <span class="text-rose-500">*</span></label>
-                    <input type="time" id="meeting_time" name="meeting_time" value="{{ old('meeting_time', '11:00') }}" required class="crm-input">
+                    <label class="crm-label">Timezone *</label>
+                    <select name="client_timezone" required class="crm-select">
+                        <option value="Asia/Karachi" selected>Asia/Karachi (PKT)</option>
+                        @foreach($timezones as $tz)
+                            @if($tz !== 'Asia/Karachi')
+                                <option value="{{ $tz }}">{{ $tz }}</option>
+                            @endif
+                        @endforeach
+                    </select>
                 </div>
             </div>
 
             <div>
-                <label for="agenda" class="crm-label">Agenda <span class="text-rose-500">*</span></label>
-                <input type="text" id="agenda" name="agenda" required value="{{ old('agenda', 'Proposal & Implementation Walkthrough') }}" class="crm-input">
+                <label class="crm-label">Invite Other Member Email (Optional — Developer / Marketing)</label>
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <input type="email" name="invitees[0][email]" placeholder="developer@artxpro.com" class="crm-input text-xs">
+                    <input type="text" name="invitees[0][name]" placeholder="Member Name" class="crm-input text-xs">
+                    <input type="text" name="invitees[0][role_label]" placeholder="Role (e.g. Developer)" class="crm-input text-xs">
+                </div>
             </div>
 
             <div>
-                <label for="notes" class="crm-label">Preparation Notes</label>
-                <textarea id="notes" name="notes" rows="3" placeholder="Materials to prepare, pricing options to discuss..." class="crm-input">{{ old('notes') }}</textarea>
+                <label class="crm-label">Meeting Agenda *</label>
+                <textarea name="agenda" rows="3" required placeholder="Agenda shared with client & invited team..." class="crm-input">{{ old('agenda') }}</textarea>
             </div>
 
-            <div class="flex justify-end gap-2.5 pt-4 border-t crm-border">
-                <a href="{{ route('leads.show', $lead->id) }}" class="btn-secondary">Cancel</a>
-                <button type="submit" class="btn-purple">
-                    <i data-lucide="calendar-check" class="w-4 h-4"></i> Confirm Follow-up Meeting
-                </button>
+            <div class="flex justify-end gap-3 pt-3 border-t crm-border">
+                <a href="{{ route('leads.show', $lead->id) }}" class="btn-secondary text-xs py-2.5 px-4">Cancel</a>
+                <button type="submit" class="btn-primary text-xs py-2.5 px-6 cursor-pointer">Book Follow-up &amp; Send Invites</button>
             </div>
         </form>
     </div>
 </div>
 @endsection
+
+@push('scripts')
+<script>
+function toggleFuMode() {
+    const isPhys = document.querySelector('input[name="meeting_mode"]:checked')?.value === 'physical';
+    document.getElementById('fu-physical-box').classList.toggle('hidden', !isPhys);
+    document.getElementById('fu_location_address').required = isPhys;
+}
+</script>
+@endpush

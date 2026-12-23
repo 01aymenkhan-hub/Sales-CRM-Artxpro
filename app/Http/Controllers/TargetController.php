@@ -58,7 +58,7 @@ class TargetController extends Controller
         }
 
         $users = $user->isAdmin()
-            ? User::with('role')->whereHas('role', fn($q) => $q->whereIn('name', ['booker', 'closer']))->where('status', 'active')->orderBy('name')->get()
+            ? User::with('role')->whereHas('role', fn($q) => $q->where('name', 'sales_person'))->where('status', 'active')->orderBy('name')->get()
             : collect();
 
         $metrics = Target::METRICS;
@@ -70,14 +70,14 @@ class TargetController extends Controller
     {
         $user = Auth::user();
         if (!$user->isAdmin()) {
-            abort(403, 'Only Admin / Sales Head can create sales targets.');
+            abort(403, 'Only Sales Head can create sales targets.');
         }
 
         $validated = $request->validate([
             'title' => ['required', 'string', 'max:255'],
             'scope_type' => ['required', 'in:individual,role,team'],
             'user_id' => ['required_if:scope_type,individual', 'nullable', 'exists:users,id'],
-            'role_name' => ['required_if:scope_type,role', 'nullable', 'in:booker,closer'],
+            'role_name' => ['required_if:scope_type,role', 'nullable', 'in:sales_person'],
             'metric' => ['required', 'in:' . implode(',', array_keys(Target::METRICS))],
             'period_type' => ['required', 'in:daily,weekly,monthly,custom'],
             'period_start' => ['required', 'date'],
@@ -92,7 +92,7 @@ class TargetController extends Controller
             'title' => $validated['title'],
             'scope_type' => $validated['scope_type'],
             'user_id' => $validated['scope_type'] === 'individual' ? $validated['user_id'] : null,
-            'role_name' => $validated['scope_type'] === 'role' ? $validated['role_name'] : null,
+            'role_name' => $validated['scope_type'] === 'role' ? ($validated['role_name'] ?: 'sales_person') : null,
             'metric' => $validated['metric'],
             'period_type' => $validated['period_type'],
             'period_start' => $validated['period_start'],
@@ -118,7 +118,7 @@ class TargetController extends Controller
     {
         $user = Auth::user();
         if (!$user->isAdmin()) {
-            abort(403, 'Only Admin / Sales Head can modify targets.');
+            abort(403, 'Only Sales Head can modify targets.');
         }
 
         $validated = $request->validate([
@@ -130,10 +130,9 @@ class TargetController extends Controller
         ]);
 
         DB::transaction(function () use ($target, $validated, $user) {
-            // Preserve immutable historical snapshot before any modification
             $this->targetService->recordHistorySnapshot($target, 'target_modified', $user, [
-                'previous_target_value' => (float)$target->target_value,
-                'new_target_value' => (float)$validated['target_value'],
+                'previous_target_value' => (float) $target->target_value,
+                'new_target_value' => (float) $validated['target_value'],
                 'previous_status' => $target->status,
             ]);
 
@@ -150,7 +149,7 @@ class TargetController extends Controller
             AuditService::log('target_updated', $target, $old, $target->only(['title', 'target_value', 'period_end', 'status']), $user);
         });
 
-        return back()->with('success', 'Target updated. Previous target snapshot preserved in target history.');
+        return back()->with('success', 'Target updated. Previous snapshot preserved in target history.');
     }
 
     public function archive(Target $target): RedirectResponse

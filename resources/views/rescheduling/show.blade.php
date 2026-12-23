@@ -10,7 +10,7 @@
         <div class="flex items-center justify-between pb-4 border-b crm-border">
             <div>
                 <span class="text-[11px] font-bold uppercase tracking-wider block" style="color: var(--text-muted);">Requested By</span>
-                <span class="font-display font-bold text-base"><x-user-name :user="$reschedulingRequest->requestedBy" role="booker" size="xs" /></span>
+                <span class="font-display font-bold text-base"><x-user-name :user="$reschedulingRequest->requestedBy" size="xs" /></span>
             </div>
             <div class="flex items-center gap-2">
                 <span class="crm-badge {{ $reschedulingRequest->status === 'pending_admin' ? 'badge-amber' : ($reschedulingRequest->status === 'admin_approved' ? 'badge-emerald' : ($reschedulingRequest->status === 'admin_suggested_alternative' ? 'badge-blue' : 'badge-rose')) }}">
@@ -49,7 +49,7 @@
         </div>
 
         <div class="p-4 rounded-xl crm-subtle border crm-border text-xs">
-            <strong class="block mb-1">Client / Booker Reason:</strong>
+            <strong class="block mb-1">Client / Sales Person Reason:</strong>
             <p style="color: var(--text-secondary);">{{ $reschedulingRequest->reason }}</p>
         </div>
 
@@ -113,7 +113,7 @@
         </div>
     @endif
 
-    @if(auth()->user()->isBooker() && $reschedulingRequest->requested_by === auth()->id() && $reschedulingRequest->status === 'admin_suggested_alternative')
+    @if(auth()->user()->isSalesPerson() && $reschedulingRequest->requested_by === auth()->id() && $reschedulingRequest->status === 'admin_suggested_alternative')
         <div class="crm-card p-6 border-[#365CF5]/40">
             <h3 class="font-display font-bold text-base text-[#365CF5] mb-2">Admin Suggested an Alternative Slot</h3>
             <p class="text-xs mb-4" style="color: var(--text-secondary);">

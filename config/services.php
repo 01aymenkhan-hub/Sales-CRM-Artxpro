@@ -2,18 +2,6 @@
 
 return [
 
-    /*
-    |--------------------------------------------------------------------------
-    | Third Party Services
-    |--------------------------------------------------------------------------
-    |
-    | This file is for storing the credentials for third party services such
-    | as Mailgun, Postmark, AWS and more. This file provides the de facto
-    | location for this type of information, allowing packages to have
-    | a conventional file to locate the various service credentials.
-    |
-    */
-
     'postmark' => [
         'key' => env('POSTMARK_API_KEY'),
     ],
@@ -34,23 +22,42 @@ return [
         'redirect_uri' => env('GOOGLE_REDIRECT_URI') ?: rtrim((string) (env('APP_URL') ?: env('RENDER_EXTERNAL_URL', 'http://localhost:8000')), '/') . '/integrations/google/callback',
     ],
 
+    'google_maps' => [
+        'api_key' => env('GOOGLE_MAPS_API_KEY'),
+    ],
+
     'zoom' => [
         'account_id' => env('ZOOM_ACCOUNT_ID'),
         'client_id' => env('ZOOM_CLIENT_ID'),
         'client_secret' => env('ZOOM_CLIENT_SECRET'),
     ],
 
-    'clickup' => [
-        'client_id' => env('CLICKUP_CLIENT_ID'),
-        'client_secret' => env('CLICKUP_CLIENT_SECRET'),
-        'redirect_uri' => env('CLICKUP_REDIRECT_URI') ?: rtrim((string) (env('APP_URL') ?: env('RENDER_EXTERNAL_URL', 'http://localhost:8000')), '/') . '/integrations/clickup/callback',
-        'api_base_url' => env('CLICKUP_API_BASE_URL', 'https://api.clickup.com/api/v2'),
-        'oauth_authorize_url' => env('CLICKUP_OAUTH_AUTHORIZE_URL', 'https://app.clickup.com/api'),
-        'webhook_secret' => env('CLICKUP_WEBHOOK_SECRET'),
+    'slack' => [
+        'webhook_url' => env('SLACK_WEBHOOK_URL'),
+        'bot_token' => env('SLACK_BOT_TOKEN'),
+        'channel_id' => env('SLACK_CHANNEL_ID'),
+        'channel_name' => env('SLACK_CHANNEL_NAME', '#sales-team'),
+    ],
+
+    'whatsapp' => [
+        'mode' => env('WHATSAPP_MODE', 'sandbox'), // 'sandbox' or 'official'
+        'api_version' => env('WHATSAPP_API_VERSION', 'v21.0'),
+        'verify_token' => env('WHATSAPP_VERIFY_TOKEN', 'salescrm_artxpro_wa_verify'),
+        'app_secret' => env('WHATSAPP_APP_SECRET'),
+    ],
+
+    'meta_ads' => [
+        'verify_token' => env('META_ADS_VERIFY_TOKEN', 'salescrm_artxpro_meta_verify'),
+        'app_secret' => env('META_ADS_APP_SECRET'),
+        'page_access_token' => env('META_ADS_PAGE_ACCESS_TOKEN'),
+    ],
+
+    'google_ads' => [
+        'webhook_key' => env('GOOGLE_ADS_WEBHOOK_KEY'),
     ],
 
     'webpush' => [
-        'subject' => env('VAPID_SUBJECT') ?: (env('APP_URL') ?: env('RENDER_EXTERNAL_URL', 'mailto:admin@crm.test')),
+        'subject' => env('VAPID_SUBJECT') ?: (env('APP_URL') ?: env('RENDER_EXTERNAL_URL', 'mailto:head@artxpro.com')),
         'public_key' => env('VAPID_PUBLIC_KEY'),
         'private_key' => env('VAPID_PRIVATE_KEY'),
     ],

@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
     <meta charset="utf-8">
-    <title>Sales CRM Executive Report ({{ $startDate->format('M d, Y') }} - {{ $endDate->format('M d, Y') }})</title>
+    <title>SalesCRM ArtxPro Executive Report ({{ $startDate->format('M d, Y') }} - {{ $endDate->format('M d, Y') }})</title>
     <style>
         body { font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif; color: #0F172A; margin: 32px; background: #fff; }
         .header { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 2px solid #172554; padding-bottom: 14px; margin-bottom: 24px; }
@@ -22,17 +22,21 @@
 <body>
     <div class="header">
         <div>
-            <h1 class="title">Sales CRM — Executive Performance Report</h1>
-            <div class="subtitle">Period: {{ $startDate->format('M d, Y') }} to {{ $endDate->format('M d, Y') }} · Generated {{ now()->format('M d, Y g:i A') }} UTC</div>
+            <h1 class="title">SalesCRM ArtxPro — Executive Performance Report</h1>
+            <div class="subtitle">Period: {{ $startDate->format('M d, Y') }} to {{ $endDate->format('M d, Y') }} · Generated {{ now('Asia/Karachi')->format('M d, Y g:i A') }} PKT</div>
         </div>
         <button class="print-btn no-print" onclick="window.print()">Print / Save as PDF</button>
     </div>
 
     <div class="grid">
         <div class="kpi"><div class="kpi-label">Total Leads</div><div class="kpi-val">{{ number_format($totalLeads) }}</div></div>
-        <div class="kpi"><div class="kpi-label">Verified Meetings</div><div class="kpi-val">{{ number_format($totalMeetings) }}</div></div>
-        <div class="kpi"><div class="kpi-label">Approved Deals</div><div class="kpi-val">{{ number_format($approvedDeals) }}</div></div>
-        <div class="kpi"><div class="kpi-label">Approved Revenue</div><div class="kpi-val">${{ number_format($approvedRevenue, 2) }}</div></div>
+        <div class="kpi"><div class="kpi-label">Meetings</div><div class="kpi-val">{{ number_format($totalMeetings) }}</div></div>
+        <div class="kpi"><div class="kpi-label">Deals Won</div><div class="kpi-val">{{ number_format($approvedDeals) }}</div></div>
+        <div class="kpi">
+            <div class="kpi-label">Won Revenue ({{ $currency }})</div>
+            <div class="kpi-val">{{ $currency }} {{ number_format($approvedRevenue, 0) }}</div>
+            <div style="font-size:11px;color:#64748B;margin-top:4px;">New: {{ number_format($newClientRevenue, 0) }} · Existing: {{ number_format($existingClientRevenue, 0) }}</div>
+        </div>
     </div>
 
     <h2 style="font-size: 15px; color: #172554; margin-bottom: 8px;">Verified Team Performance Standings</h2>

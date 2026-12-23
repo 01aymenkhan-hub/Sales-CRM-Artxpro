@@ -18,37 +18,30 @@ class AuditLogController extends Controller
     public function index(Request $request): View
     {
         $admin = Auth::user();
-        $viewerTz = $admin->timezone ?: config('app.timezone', 'UTC');
+        $viewerTz = $admin->timezone ?: 'Asia/Karachi';
 
         $query = $this->buildFilteredQuery($request, $admin, $viewerTz);
         $logs = $query->orderBy('created_at', 'desc')->paginate(25)->withQueryString();
 
-        // Role-segmented summary counts for the Admin Panel overview
-        $todayStartUtc = now($viewerTz)->startOfDay()->setTimezone(config('app.timezone', 'UTC'));
-        $todayEndUtc = now($viewerTz)->endOfDay()->setTimezone(config('app.timezone', 'UTC'));
+        $todayStartUtc = now($viewerTz)->startOfDay()->setTimezone('UTC');
+        $todayEndUtc = now($viewerTz)->endOfDay()->setTimezone('UTC');
 
         $stats = [
             'total' => AuditLog::count(),
             'today' => AuditLog::whereBetween('created_at', [$todayStartUtc, $todayEndUtc])->count(),
             'my_admin' => AuditLog::where('user_id', $admin->id)->count(),
             'admins' => AuditLog::whereHas('user.role', fn($q) => $q->where('name', 'admin'))->count(),
-            'bookers' => AuditLog::whereHas('user.role', fn($q) => $q->where('name', 'booker'))->count(),
-            'closers' => AuditLog::whereHas('user.role', fn($q) => $q->where('name', 'closer'))->count(),
+            'sales_persons' => AuditLog::whereHas('user.role', fn($q) => $q->where('name', 'sales_person'))->count(),
             'system' => AuditLog::whereNull('user_id')->count(),
         ];
 
-        // Dynamic distinct actions so every Booker, Closer, Admin & System action is filterable
         $availableActions = AuditLog::query()
             ->select('action')
             ->distinct()
             ->orderBy('action')
             ->pluck('action');
 
-        // All team members (Admins, Bookers, Closers) for per-user activity lookup
-        $users = User::with('role')
-            ->orderBy('name')
-            ->get();
-
+        $users = User::with('role')->orderBy('name')->get();
         $activeRoleTab = $request->input('role', 'all');
 
         return view('audit_logs.index', compact(
@@ -61,13 +54,10 @@ class AuditLogController extends Controller
         ));
     }
 
-    /**
-     * Export filtered Activity & Audit Logs as formula-safe CSV (Admin only)
-     */
     public function exportCsv(Request $request): StreamedResponse
     {
         $admin = Auth::user();
-        $viewerTz = $admin->timezone ?: config('app.timezone', 'UTC');
+        $viewerTz = $admin->timezone ?: 'Asia/Karachi';
 
         $rows = $this->buildFilteredQuery($request, $admin, $viewerTz)
             ->orderBy('created_at', 'desc')
@@ -81,7 +71,7 @@ class AuditLogController extends Controller
             'rows_exported' => $rows->count(),
         ], $admin);
 
-        $filename = 'crm_activity_logs_' . now($viewerTz)->format('Y-m-d_His') . '.csv';
+        $filename = 'artxpro_activity_logs_' . now($viewerTz)->format('Y-m-d_His') . '.csv';
 
         return response()->streamDownload(function () use ($rows, $viewerTz) {
             $handle = fopen('php://output', 'w');
@@ -102,7 +92,7 @@ class AuditLogController extends Controller
                     $log->created_at?->copy()->setTimezone($viewerTz)->format('Y-m-d H:i:s'),
                     $log->created_at?->format('Y-m-d H:i:s'),
                     SpreadsheetImportService::escapeForCsvExport($log->user?->name ?? 'System / Scheduler'),
-                    ucfirst($log->user?->role?->name ?? 'system'),
+                    $log->user?->role?->display_name ?? 'System',
                     SpreadsheetImportService::escapeForCsvExport($log->action),
                     SpreadsheetImportService::escapeForCsvExport($log->summary),
                     $log->entity_type ? class_basename($log->entity_type) : '',
@@ -121,32 +111,28 @@ class AuditLogController extends Controller
     {
         $query = AuditLog::with('user.role');
 
-        // Role / Actor Scope Filter (All, My Activity [Admin], All Admins, Bookers, Closers, System)
         $role = $request->input('role', 'all');
         if ($role === 'my_activity') {
             $query->where('user_id', $admin->id);
-        } elseif (in_array($role, ['admin', 'booker', 'closer'], true)) {
+        } elseif (in_array($role, ['admin', 'sales_person'], true)) {
             $query->whereHas('user.role', fn($q) => $q->where('name', $role));
         } elseif ($role === 'system') {
             $query->whereNull('user_id');
         }
 
-        // Specific User Filter (any Booker, Closer, or Admin)
         if ($request->filled('user_id')) {
             $query->where('user_id', (int) $request->input('user_id'));
         }
 
-        // Specific Action Filter
         if ($request->filled('action')) {
             $query->where('action', trim((string) $request->input('action')));
         }
 
-        // Date Range Filters in Admin's timezone
         if ($request->filled('from_date')) {
             try {
                 $fromUtc = Carbon::createFromFormat('Y-m-d', trim((string) $request->input('from_date')), $viewerTz)
                     ->startOfDay()
-                    ->setTimezone(config('app.timezone', 'UTC'));
+                    ->setTimezone('UTC');
                 $query->where('created_at', '>=', $fromUtc);
             } catch (\Throwable $e) {
             }
@@ -156,13 +142,12 @@ class AuditLogController extends Controller
             try {
                 $toUtc = Carbon::createFromFormat('Y-m-d', trim((string) $request->input('to_date')), $viewerTz)
                     ->endOfDay()
-                    ->setTimezone(config('app.timezone', 'UTC'));
+                    ->setTimezone('UTC');
                 $query->where('created_at', '<=', $toUtc);
             } catch (\Throwable $e) {
             }
         }
 
-        // Keyword Search
         if ($request->filled('search')) {
             $search = trim((string) $request->input('search'));
             $query->where(function ($q) use ($search) {

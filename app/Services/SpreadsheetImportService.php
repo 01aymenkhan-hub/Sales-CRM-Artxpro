@@ -349,20 +349,26 @@ class SpreadsheetImportService
     }
 
     /**
-     * Auto-detect best column mappings from spreadsheet headers
+     * Auto-detect best Day-Shift column mappings from spreadsheet headers.
+     * Compulsory: Company Name, Contact Number, Lead Name
+     * Optional: Designation, Birthday, Email Address (+ Website, City, Area, Country, Industry, Source, Service, Notes)
      */
     public function autoDetectMapping(array $headers): array
     {
         $patterns = [
-            'col_business_name' => ['business name', 'bussiness name', 'company name', 'business', 'bussiness', 'company', 'organization', 'account', 'firm', 'client company', 'store'],
-            'col_phone' => ['phone no.', 'phone no', 'business number', 'bussiness number', 'business phone', 'phone number', 'phone', 'mobile', 'tel', 'contact number', 'cell', 'whatsapp', 'number'],
-            'col_city' => ['city', 'town', 'municipality'],
-            'col_location' => ['area', 'location', 'neighborhood', 'neighbourhood', 'district', 'zone', 'address', 'street', 'office'],
-            'col_industry' => ['campaign/category', 'campaign / category', 'campaign category', 'campaign', 'category', 'industry', 'sector', 'niche', 'vertical'],
-            'col_country' => ['country', 'nation', 'region'],
-            'col_email' => ['email address', 'email', 'e-mail', 'mail'],
+            'col_business_name' => ['company name', 'business name', 'bussiness name', 'company', 'business', 'organization', 'account', 'firm', 'client company', 'store'],
+            'col_phone' => ['contact number', 'phone no.', 'phone no', 'phone number', 'mobile number', 'business number', 'whatsapp number', 'phone', 'mobile', 'tel', 'cell', 'whatsapp', 'number'],
+            'col_client_name' => ['lead name', 'contact person', 'client name', 'person name', 'full name', 'decision maker', 'contact name', 'owner', 'person', 'name'],
+            'col_designation' => ['designation', 'job title', 'title', 'position', 'role', 'post'],
+            'col_birthday' => ['birthday', 'birth date', 'date of birth', 'dob', 'bday'],
+            'col_email' => ['email address', 'e-mail address', 'email', 'e-mail', 'mail'],
+            'col_source_of_lead' => ['lead source', 'source of lead', 'ad source', 'channel', 'source'],
+            'col_service' => ['service', 'interested service', 'product', 'package'],
             'col_website' => ['website link', 'website', 'url', 'web', 'domain', 'site'],
-            'col_client_name' => ['contact', 'client name', 'person', 'full name', 'owner', 'name', 'decision maker'],
+            'col_city' => ['city', 'town', 'municipality'],
+            'col_location' => ['area', 'location', 'neighborhood', 'district', 'zone', 'address', 'street', 'office'],
+            'col_industry' => ['campaign/category', 'campaign', 'category', 'industry', 'sector', 'niche', 'vertical'],
+            'col_country' => ['country', 'nation', 'region'],
             'col_notes' => ['notes', 'comment', 'remark', 'description'],
         ];
 
@@ -374,15 +380,16 @@ class SpreadsheetImportService
                 if (in_array($header, $usedHeaders, true)) {
                     continue;
                 }
-                $lower = strtolower($header);
+                $lower = strtolower(trim($header));
                 foreach ($keywords as $kw) {
                     if ($lower === $kw || str_contains($lower, $kw)) {
-                        // Never map a phone/number column to business_name
                         if ($field === 'col_business_name' && (str_contains($lower, 'number') || str_contains($lower, 'phone') || str_contains($lower, 'mobile') || str_contains($lower, 'tel'))) {
                             continue;
                         }
-                        // Avoid mapping 'Business Name' to 'client_name'
-                        if ($field === 'col_client_name' && (str_contains($lower, 'business') || str_contains($lower, 'bussiness'))) {
+                        if ($field === 'col_client_name' && (str_contains($lower, 'business') || str_contains($lower, 'bussiness') || str_contains($lower, 'company') || str_contains($lower, 'number') || str_contains($lower, 'phone'))) {
+                            continue;
+                        }
+                        if ($field === 'col_phone' && str_contains($lower, 'contact person')) {
                             continue;
                         }
                         $mapping[$field] = $header;
@@ -394,5 +401,32 @@ class SpreadsheetImportService
         }
 
         return $mapping;
+    }
+
+    /**
+     * Safely parse birthday date values from CSV strings or Excel serial date numbers.
+     */
+    public function parseDateValue(?string $raw): ?string
+    {
+        $val = trim((string) $raw);
+        if ($val === '') {
+            return null;
+        }
+
+        // Excel serial date (e.g. 34521 -> 1994-07-06)
+        if (is_numeric($val) && (float) $val > 1000 && (float) $val < 90000) {
+            try {
+                $dt = \PhpOffice\PhpSpreadsheet\Shared\Date::excelToDateTimeObject((float) $val);
+                return $dt->format('Y-m-d');
+            } catch (\Throwable $e) {
+                return null;
+            }
+        }
+
+        try {
+            return \Carbon\Carbon::parse($val)->format('Y-m-d');
+        } catch (\Throwable $e) {
+            return null;
+        }
     }
 }

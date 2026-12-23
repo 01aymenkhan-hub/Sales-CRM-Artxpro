@@ -45,10 +45,14 @@ class CallingBoardController extends Controller
         $baseQuery = Lead::query()
             ->whereNotIn('status', ['dnc', 'deal_won']);
 
-        if ($user->isBooker()) {
-            $baseQuery->where('assigned_booker_id', $user->id);
+        if ($user->isSalesPerson()) {
+            $baseQuery->where(fn($q) => $q->where('assigned_sales_person_id', $user->id)->orWhere('assigned_booker_id', $user->id));
+        } elseif ($user->isAdmin() && $request->filled('sales_person_id')) {
+            $spId = (int) $request->input('sales_person_id');
+            $baseQuery->where(fn($q) => $q->where('assigned_sales_person_id', $spId)->orWhere('assigned_booker_id', $spId));
         } elseif ($user->isAdmin() && $request->filled('booker_id')) {
-            $baseQuery->where('assigned_booker_id', $request->input('booker_id'));
+            $spId = (int) $request->input('booker_id');
+            $baseQuery->where(fn($q) => $q->where('assigned_sales_person_id', $spId)->orWhere('assigned_booker_id', $spId));
         }
 
         // Dynamic categories available in the scoped workspace
@@ -151,9 +155,10 @@ class CallingBoardController extends Controller
             : 'board';
 
         $defaultDuration = (int) SystemSetting::get('default_meeting_duration', '60');
-        $bookers = $user->isAdmin()
-            ? User::whereHas('role', fn($q) => $q->where('name', 'booker'))->orderBy('name')->get()
+        $salesPersons = $user->isAdmin()
+            ? User::whereHas('role', fn($q) => $q->where('name', 'sales_person'))->orderBy('name')->get()
             : collect();
+        $bookers = $salesPersons;
 
         return view('calling_board.index', compact(
             'columns',
@@ -163,6 +168,7 @@ class CallingBoardController extends Controller
             'activeView',
             'categories',
             'bookers',
+            'salesPersons',
             'defaultDuration',
             'viewerTz',
             'viewerTzLabel'
@@ -300,22 +306,6 @@ class CallingBoardController extends Controller
             ], $user);
         });
 
-        if ($statusActivityId) {
-            app(\App\Services\GamificationService::class)->recordEvent(
-                $user,
-                'board_status_move',
-                "board_move:{$statusActivityId}",
-                "Moved {$lead->business_name} from {$previousColumnName} to {$targetColumn->name}",
-                [
-                    'subject_type' => Lead::class,
-                    'subject_id' => $lead->id,
-                    'lead_id' => $lead->id,
-                    'metadata' => ['from' => $previousColumnName, 'to' => $targetColumn->name],
-                ],
-                $movedAt
-            );
-        }
-
         $lead->refresh()->load('callingColumn');
 
         return response()->json([
@@ -447,11 +437,12 @@ class CallingBoardController extends Controller
                 ], 422);
             }
 
-            // Check against BOTH primary and secondary numbers across ALL Bookers / leads in the CRM
+            // Check against BOTH primary and secondary numbers across ALL Sales Persons
             $crossLeadMatch = $this->ownershipService->findLeadByAnyPhone($phoneNorm, $lead->id);
             if ($crossLeadMatch) {
-                $ownerDetail = $crossLeadMatch->assignedBooker
-                    ? ' (owned by Booker ' . $crossLeadMatch->assignedBooker->name . ')'
+                $matchedOwner = $crossLeadMatch->assignedSalesPerson ?? $crossLeadMatch->assignedBooker;
+                $ownerDetail = $matchedOwner
+                    ? ' (owned by ' . $matchedOwner->name . ')'
                     : '';
                 return response()->json([
                     'success' => false,
@@ -604,18 +595,6 @@ class CallingBoardController extends Controller
                 'has_document_link' => !empty($validated['document_link']),
                 'saved_by' => $user->name,
             ], $user);
-
-            app(\App\Services\GamificationService::class)->recordEvent(
-                $user,
-                'client_response',
-                "client_response:{$responseActivity->id}",
-                "Captured Interested response for {$lead->business_name}",
-                [
-                    'subject_type' => Lead::class,
-                    'subject_id' => $lead->id,
-                    'lead_id' => $lead->id,
-                ]
-            );
         });
 
         $lead->refresh();
@@ -661,22 +640,6 @@ class CallingBoardController extends Controller
             ], $user);
         });
 
-        if ($callActivityId) {
-            app(\App\Services\GamificationService::class)->recordEvent(
-                $user,
-                'logged_call',
-                "logged_call:{$callActivityId}",
-                "Logged call with {$lead->business_name}",
-                [
-                    'subject_type' => Lead::class,
-                    'subject_id' => $lead->id,
-                    'lead_id' => $lead->id,
-                    'metadata' => ['outcome' => $validated['outcome'] ?? 'Call Logged'],
-                ],
-                $now
-            );
-        }
-
         $lead->refresh();
         $payload = $this->buildLeadPanelPayload($lead, $user);
         $payload['message'] = 'Call logged successfully.';
@@ -706,21 +669,6 @@ class CallingBoardController extends Controller
             'notes' => "Copied phone number ({$phone}) for {$lead->business_name}.",
             'contact_date' => $now,
         ]);
-
-        app(\App\Services\GamificationService::class)->recordEvent(
-            $user,
-            'phone_copied',
-            "phone_copied:{$user->id}:{$lead->id}:{$bucket}",
-            "Copied phone number for {$lead->business_name}",
-            [
-                'subject_type' => Lead::class,
-                'subject_id' => $lead->id,
-                'lead_id' => $lead->id,
-                'metadata' => ['phone' => $phone],
-            ],
-            $now,
-            false
-        );
 
         return response()->json(['success' => true]);
     }
@@ -897,40 +845,33 @@ class CallingBoardController extends Controller
 
         $meetings = $lead->meetings->map(function ($m) use ($user, $viewerTz) {
             $canJoin = $user->canJoinMeeting($m);
-            $isFallback = (bool) $m->assigned_to_sales_head || $m->closer === null;
-            $canReschedule = $m->status === 'confirmed'
-                && ($user->isAdmin() || ($user->isBooker() && (int) $m->booked_by_id === (int) $user->id));
-            $canCancel = $m->status === 'confirmed'
-                && ($user->isAdmin()
-                    || ($user->isBooker() && (int) $m->booked_by_id === (int) $user->id)
-                    || ($user->isCloser() && $m->closer_id !== null && (int) $m->closer_id === (int) $user->id));
+            $canManage = $m->status === 'confirmed' && $user->canAccessMeeting($m);
+            $sp = $m->salesPerson ?? $m->closer;
 
             $item = [
                 'id' => $m->id,
                 'title' => $m->title,
+                'meeting_mode' => $m->meeting_mode ?: 'online',
+                'location_address' => $m->location_address,
+                'location_details' => $m->location_details,
+                'location_maps_url' => $m->effective_maps_url,
                 'status' => $m->status,
-                'qualification_status' => $m->qualification_status,
-                'qualification_label' => $m->qualification_label,
-                'disqualification_reason' => $m->disqualification_reason,
-                'qualification_admin_notes' => $m->qualification_admin_notes,
-                'assigned_to_sales_head' => $isFallback,
-                'assignee_name' => $m->assignee_display_name,
-                'closer_name' => $m->closer?->name,
+                'sales_person_name' => $sp?->name,
+                'closer_name' => $sp?->name,
                 'sales_head_name' => $m->salesHead?->name ?? 'Sales Head',
                 'booked_by_name' => $m->bookedBy?->name ?? 'System',
                 'cancellation_reason' => $m->cancellation_reason,
                 'viewer_slot_label' => TimezoneHelper::formatRange($m->scheduled_start_utc, $m->scheduled_end_utc, $viewerTz, true),
-                'client_slot_label' => TimezoneHelper::formatRange($m->scheduled_start_utc, $m->scheduled_end_utc, $m->client_timezone ?: 'UTC', true),
+                'client_slot_label' => TimezoneHelper::formatRange($m->scheduled_start_utc, $m->scheduled_end_utc, $m->client_timezone ?: 'Asia/Karachi', true),
                 'show_url' => route('meetings.show', $m->id),
-                'can_reschedule' => $canReschedule,
+                'can_reschedule' => $canManage,
                 'reschedule_url' => route('rescheduling.create', $m->id),
-                'can_cancel' => $canCancel,
+                'can_cancel' => $canManage,
                 'cancel_url' => route('meetings.cancel', $m->id),
                 'can_join' => $canJoin,
                 'has_zoom_link' => !empty($m->zoom_join_url),
             ];
 
-            // Join link strictly limited to assigned Closer and authorized Sales Head (never Booker)
             if ($canJoin && !empty($m->zoom_join_url)) {
                 $item['join_url'] = route('meetings.join', $m->id);
             }
@@ -971,8 +912,11 @@ class CallingBoardController extends Controller
                 'callback_at_label' => $lead->next_follow_up_date
                     ? $lead->next_follow_up_date->copy()->setTimezone($viewerTz)->format('M d, Y g:i A T')
                     : null,
-                'assigned_booker' => $lead->assignedBooker?->name,
-                'assigned_closer' => $lead->assignedCloser?->name,
+                'assigned_sales_person' => ($lead->assignedSalesPerson ?? $lead->assignedBooker)?->name,
+                'designation' => $lead->designation,
+                'birthday' => $lead->birthday?->format('Y-m-d'),
+                'whatsapp_url' => route('whatsapp.open_lead', $lead->id),
+                'book_meeting_url' => route('meetings.create', ['lead_id' => $lead->id]),
                 'profile_url' => route('leads.show', $lead->id),
                 'not_interested_until' => $lead->isUnderNotInterestedRestriction()
                     ? $lead->not_interested_expires_at->toFormattedDateString()

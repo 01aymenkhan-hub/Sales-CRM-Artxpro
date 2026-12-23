@@ -5,8 +5,6 @@
 @section('header_subtitle', 'Automatically unlocked badges awarded strictly for verified CRM milestones')
 
 @section('content')
-<x-achievement-celebration :celebrations="$celebrations ?? collect()" />
-
 <div class="space-y-6 animate-fade-up">
     <!-- Summary Progress Banner -->
     @php
@@ -18,17 +16,13 @@
             <div class="flex items-center gap-4">
                 <x-crm-emblem :size="74" variant="gold" />
                 <div>
-                    <span class="text-[11px] font-bold uppercase tracking-widest text-amber-500">Gamified Recognition</span>
-                    <h2 class="font-display font-extrabold text-2xl mt-0.5" style="color: var(--text-primary);">{{ $showcase['unlocked_count'] }} of {{ $showcase['total_count'] }} Achievements Unlocked</h2>
-                    <p class="text-xs mt-1" style="color: var(--text-secondary);">Badges unlock automatically from verified meetings, targets, and Admin-approved deals.</p>
+                    <span class="text-[11px] font-bold uppercase tracking-widest text-amber-500">Milestone Recognition</span>
+                    <h2 class="font-display font-extrabold text-2xl mt-0.5" style="color: var(--text-primary);">{{ $showcase['unlocked_count'] }} of {{ $showcase['total_count'] }} Milestones Unlocked</h2>
+                    <p class="text-xs mt-1" style="color: var(--text-secondary);">Point-free badges unlock automatically from verified meetings, targets, and payment-verified deals.</p>
                 </div>
             </div>
             <div class="flex items-center gap-4">
                 <x-segmented-ring :percentage="$achPct" :size="112" topLabel="Earned" accent="gold" />
-                <div class="px-5 py-3 rounded-2xl gam-gold-tile text-center">
-                    <div class="text-[10px] font-bold uppercase tracking-wider" style="color: var(--text-muted);">Badge Points</div>
-                    <div class="font-display font-extrabold text-2xl text-amber-500" data-countup="{{ $showcase['total_points'] }}">{{ $showcase['total_points'] }}</div>
-                </div>
             </div>
         </div>
     </div>
@@ -59,7 +53,6 @@
                                     <i data-lucide="lock" class="w-3 h-3"></i> Locked
                                 @endif
                             </span>
-                            <span class="crm-badge badge-amber">+{{ $ach->points }} pts</span>
                         </div>
                     </div>
 
@@ -108,7 +101,7 @@
                     <x-avatar :user="$ua->user" size="sm" />
                     <div class="min-w-0 flex-1">
                         <div class="text-xs font-bold truncate" style="color: var(--text-primary);"><x-user-name :user="$ua->user" size="xs" /></div>
-                        <div class="text-[11px] truncate text-[#365CF5] font-semibold">{{ $ua->achievement?->title }} (+{{ $ua->achievement?->points }} pts)</div>
+                        <div class="text-[11px] truncate text-[#365CF5] font-semibold">{{ $ua->achievement?->title }}</div>
                         <div class="text-[10px]" style="color: var(--text-muted);">{{ $ua->unlocked_at->diffForHumans() }}</div>
                     </div>
                 </div>
@@ -129,9 +122,8 @@
                     <thead>
                         <tr>
                             <th>Achievement</th>
-                            <th>Role</th>
+                            <th>Category</th>
                             <th>Threshold</th>
-                            <th>Points</th>
                             <th>Active</th>
                             <th class="text-right">Action</th>
                         </tr>
@@ -148,7 +140,6 @@
                                     </td>
                                     <td><span class="crm-badge badge-slate">{{ ucfirst($rule->category) }}</span></td>
                                     <td><input type="number" step="0.01" min="1" name="threshold_value" value="{{ $rule->threshold_value }}" class="crm-input !w-28 text-xs py-1.5"></td>
-                                    <td><input type="number" min="10" name="points" value="{{ $rule->points }}" class="crm-input !w-24 text-xs py-1.5"></td>
                                     <td>
                                         <input type="checkbox" name="is_active" value="1" {{ $rule->is_active ? 'checked' : '' }} class="rounded text-[#365CF5]">
                                     </td>

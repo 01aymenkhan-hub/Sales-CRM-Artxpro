@@ -2,23 +2,24 @@
 
 namespace App\Http\Controllers;
 
+use App\Jobs\SendMeetingInvitationEmailsJob;
 use App\Models\CallingBoardColumn;
 use App\Models\FollowUp;
 use App\Models\Lead;
 use App\Models\Meeting;
 use App\Models\MeetingAttendance;
+use App\Models\MeetingInvitee;
 use App\Models\MeetingOutcome;
 use App\Models\SystemSetting;
 use App\Models\User;
 use App\Services\AchievementService;
-use App\Services\AlreadyClientService;
 use App\Services\AuditService;
-use App\Services\ClickUpService;
 use App\Services\CloserAvailabilityService;
 use App\Services\DncService;
 use App\Services\GoogleCalendarService;
 use App\Services\NotificationService;
 use App\Services\NotInterestedService;
+use App\Services\SlackService;
 use App\Services\ZoomService;
 use App\Support\TimezoneHelper;
 use Carbon\Carbon;
@@ -35,71 +36,63 @@ class MeetingController extends Controller
         protected CloserAvailabilityService $availabilityService,
         protected ZoomService $zoomService,
         protected GoogleCalendarService $googleCalendarService,
-        protected ClickUpService $clickUpService,
         protected NotificationService $notificationService,
         protected NotInterestedService $notInterestedService,
         protected AchievementService $achievementService,
         protected DncService $dncService,
-        protected AlreadyClientService $alreadyClientService
+        protected SlackService $slackService
     ) {}
 
     public function index(Request $request): View
     {
         $user = Auth::user();
 
-        $query = Meeting::with(['lead', 'closer', 'bookedBy', 'salesHead', 'attendance', 'outcome']);
+        $query = Meeting::with(['lead', 'salesPerson', 'closer', 'bookedBy', 'salesHead', 'attendance', 'outcome', 'invitees']);
 
-        if ($user->isBooker()) {
-            $query->where('booked_by_id', $user->id);
-        } elseif ($user->isCloser()) {
-            $query->where('closer_id', $user->id);
+        if ($user->isSalesPerson()) {
+            $query->where(function ($q) use ($user) {
+                $q->where('sales_person_id', $user->id)
+                  ->orWhere('booked_by_id', $user->id)
+                  ->orWhere('closer_id', $user->id);
+            });
         }
 
-        $qualificationSummary = [
+        $modeSummary = [
             'total' => (clone $query)->count(),
-            'pending_review' => (clone $query)->where('status', '!=', 'cancelled')->where('qualification_status', Meeting::QUALIFICATION_PENDING_REVIEW)->count(),
-            'qualified' => (clone $query)->where('status', '!=', 'cancelled')->where('qualification_status', Meeting::QUALIFICATION_QUALIFIED)->count(),
-            'pending_admin' => (clone $query)->where('qualification_status', Meeting::QUALIFICATION_DISQUALIFICATION_PENDING)->count(),
-            'disqualified' => (clone $query)->where('qualification_status', Meeting::QUALIFICATION_DISQUALIFIED)->count(),
+            'online' => (clone $query)->where('meeting_mode', 'online')->count(),
+            'physical' => (clone $query)->where('meeting_mode', 'physical')->count(),
+            'upcoming' => (clone $query)->where('status', 'confirmed')->where('scheduled_start_utc', '>=', now())->count(),
         ];
 
         if ($request->filled('status')) {
             $query->where('status', $request->input('status'));
         }
 
-        if ($request->filled('qualification_status')) {
-            $query->where('qualification_status', $request->input('qualification_status'));
+        if ($request->filled('meeting_mode') && in_array($request->input('meeting_mode'), ['online', 'physical'], true)) {
+            $query->where('meeting_mode', $request->input('meeting_mode'));
         }
 
         if ($request->filled('search')) {
-            $search = trim($request->input('search'));
-            $query->whereHas('lead', function ($q) use ($search) {
-                $q->where('business_name', 'LIKE', "%{$search}%")
-                  ->orWhere('client_name', 'LIKE', "%{$search}%")
-                  ->orWhere('phone', 'LIKE', "%{$search}%");
+            $search = trim((string) $request->input('search'));
+            $query->where(function ($q) use ($search) {
+                $q->where('title', 'LIKE', "%{$search}%")
+                  ->orWhere('location_address', 'LIKE', "%{$search}%")
+                  ->orWhereHas('lead', function ($lq) use ($search) {
+                      $lq->where('business_name', 'LIKE', "%{$search}%")
+                         ->orWhere('client_name', 'LIKE', "%{$search}%")
+                         ->orWhere('phone', 'LIKE', "%{$search}%");
+                  });
             });
         }
 
         $meetings = $query->orderBy('scheduled_start_utc', 'desc')->paginate(15)->withQueryString();
 
-        // Defense-in-depth: keep join URLs out of Booker-facing screens & serialized models
-        $meetings->getCollection()->each(function (Meeting $m) use ($user) {
-            $m->setAttribute('has_zoom_link', !empty($m->zoom_join_url));
-            if (!$user->canJoinMeeting($m)) {
-                $m->setAttribute('zoom_join_url', null);
-                $m->setAttribute('zoom_start_url', null);
-            }
-        });
-
-        return view('meetings.index', compact('meetings', 'qualificationSummary'));
+        return view('meetings.index', compact('meetings', 'modeSummary'));
     }
 
     public function create(Request $request): View
     {
         $user = Auth::user();
-        if ($user->isCloser()) {
-            abort(403, 'First meetings must be booked by a Meeting Booker or Admin.');
-        }
 
         $lead = null;
         if ($request->filled('lead_id')) {
@@ -109,18 +102,36 @@ class MeetingController extends Controller
             }
         }
 
-        $leads = $user->isBooker()
-            ? Lead::where('assigned_booker_id', $user->id)->whereNotIn('status', ['not_interested', 'dnc', 'deal_won'])->get()
-            : Lead::whereNotIn('status', ['not_interested', 'dnc', 'deal_won'])->get();
+        $leads = $user->isSalesPerson()
+            ? Lead::where(fn($q) => $q->where('assigned_sales_person_id', $user->id)->orWhere('assigned_booker_id', $user->id))
+                ->whereNotIn('status', ['not_interested', 'dnc', 'deal_won'])
+                ->orderBy('business_name')
+                ->get()
+            : Lead::whereNotIn('status', ['not_interested', 'dnc', 'deal_won'])->orderBy('business_name')->get();
 
-        $defaultDuration = (int)SystemSetting::get('default_meeting_duration', '60');
+        $salesPersons = User::whereHas('role', fn($q) => $q->where('name', 'sales_person'))
+            ->where('status', 'active')
+            ->orderBy('name')
+            ->get();
+
+        $salesHeads = $this->availabilityService->getAllActiveSalesHeads();
+        $defaultDuration = (int) SystemSetting::get('default_meeting_duration', '60');
         $timezones = \DateTimeZone::listIdentifiers();
+        $googleMapsApiKey = trim((string) (SystemSetting::get('google_maps_api_key') ?: config('services.google_maps.api_key', '')));
 
-        return view('meetings.create', compact('lead', 'leads', 'defaultDuration', 'timezones'));
+        return view('meetings.create', compact(
+            'lead',
+            'leads',
+            'salesPersons',
+            'salesHeads',
+            'defaultDuration',
+            'timezones',
+            'googleMapsApiKey'
+        ));
     }
 
     /**
-     * AJAX endpoint to query genuinely available Closers
+     * AJAX endpoint to verify availability of BOTH Sales Head (mandatory) and Sales Persons.
      */
     public function checkAvailability(Request $request): JsonResponse
     {
@@ -129,66 +140,37 @@ class MeetingController extends Controller
             'meeting_time' => ['required', 'date_format:H:i'],
             'client_timezone' => ['required', 'string', 'timezone:all'],
             'duration_minutes' => ['nullable', 'integer', 'min:15', 'max:240'],
+            'sales_head_id' => ['nullable', 'integer', 'exists:users,id'],
+            'sales_person_id' => ['nullable', 'integer', 'exists:users,id'],
         ]);
 
         $clientTz = $validated['client_timezone'];
-        $duration = $validated['duration_minutes'] ?? (int)SystemSetting::get('default_meeting_duration', '60');
+        $duration = $validated['duration_minutes'] ?? (int) SystemSetting::get('default_meeting_duration', '60');
 
         try {
-            // Parse local client time and convert to UTC
             $clientTime = Carbon::parse($validated['meeting_date'] . ' ' . $validated['meeting_time'], $clientTz);
             $startUtc = $clientTime->copy()->setTimezone('UTC');
             $endUtc = $startUtc->copy()->addMinutes($duration);
-            $viewerTz = Auth::user()?->timezone ?: 'UTC';
+            $viewerTz = Auth::user()?->timezone ?: 'Asia/Karachi';
 
             if ($startUtc->isPast()) {
                 return response()->json([
                     'success' => false,
                     'message' => 'Meeting date and time cannot be in the past.',
-                    'closers' => [],
-                    'all_closers' => [],
-                    'available_count' => 0,
-                    'unavailable_count' => 0,
-                    'viewer_timezone' => $viewerTz,
-                    'viewer_timezone_label' => TimezoneHelper::friendlyName($viewerTz),
-                    'viewer_slot_label' => TimezoneHelper::formatRange($startUtc, $endUtc, $viewerTz, true),
+                    'sales_head_available' => false,
+                    'members' => [],
                 ]);
             }
 
-            $allClosers = $this->availabilityService->getAllClosersWithAvailability($startUtc, $duration, $clientTz, $viewerTz);
-            $availableClosers = $allClosers->filter(fn($c) => $c['available'])->values();
-            $unavailableCount = $allClosers->count() - $availableClosers->count();
+            $salesHead = !empty($validated['sales_head_id'])
+                ? User::find($validated['sales_head_id'])
+                : $this->availabilityService->getActiveSalesHead();
 
-            $fallbackToSalesHead = $availableClosers->count() === 0;
-            $salesHeadAvailable = false;
-            $salesHeadPayload = null;
-            $fallbackMessage = null;
+            $salesHeadEval = $salesHead
+                ? $this->availabilityService->evaluateSalesHead($salesHead, $startUtc, $endUtc)
+                : ['available' => false, 'reason_code' => 'missing', 'reason_label' => 'No active Sales Head configured'];
 
-            if ($fallbackToSalesHead) {
-                $salesHead = $this->availabilityService->getActiveSalesHead();
-                if ($salesHead) {
-                    $shEval = $this->availabilityService->evaluateSalesHead($salesHead, $startUtc, $endUtc);
-                    $shTz = $salesHead->timezone ?: 'UTC';
-                    $shLocalStart = $startUtc->copy()->setTimezone($shTz);
-                    $shLocalEnd = $endUtc->copy()->setTimezone($shTz);
-                    $salesHeadAvailable = (bool) $shEval['available'];
-                    $salesHeadPayload = [
-                        'id' => $salesHead->id,
-                        'name' => $salesHead->name,
-                        'timezone' => $shTz,
-                        'local_start_time' => $shLocalStart->format('g:i A'),
-                        'local_end_time' => $shLocalEnd->format('g:i A'),
-                        'local_tz_abbr' => $shLocalStart->format('T'),
-                        'reason_code' => $shEval['reason_code'],
-                        'reason' => $shEval['reason_label'],
-                    ];
-                    $fallbackMessage = $salesHeadAvailable
-                        ? 'No Closer is available at this time. This meeting will be assigned to the Sales Head.'
-                        : 'No Closer is available and the Sales Head is also unavailable for this slot (' . $shEval['reason_label'] . '). Please select another time slot.';
-                } else {
-                    $fallbackMessage = 'No Closer is available and no active Sales Head is configured for fallback assignment. Please select another time slot.';
-                }
-            }
+            $allMembers = $this->availabilityService->getAllClosersWithAvailability($startUtc, $duration, $clientTz, $viewerTz);
 
             return response()->json([
                 'success' => true,
@@ -199,41 +181,61 @@ class MeetingController extends Controller
                 'viewer_timezone_label' => TimezoneHelper::friendlyName($viewerTz),
                 'viewer_slot_label' => TimezoneHelper::formatRange($startUtc, $endUtc, $viewerTz, true),
                 'client_slot_label' => TimezoneHelper::formatRange($startUtc, $endUtc, $clientTz, true),
-                'available_count' => $availableClosers->count(),
-                'unavailable_count' => $unavailableCount,
-                'closers' => $availableClosers,
-                'all_closers' => $allClosers,
-                'fallback_to_sales_head' => $fallbackToSalesHead,
-                'sales_head_available' => $salesHeadAvailable,
-                'sales_head' => $salesHeadPayload,
-                'fallback_message' => $fallbackMessage,
+                'sales_head_available' => (bool) $salesHeadEval['available'],
+                'sales_head' => $salesHead ? [
+                    'id' => $salesHead->id,
+                    'name' => $salesHead->name,
+                    'available' => (bool) $salesHeadEval['available'],
+                    'reason' => $salesHeadEval['reason_label'],
+                ] : null,
+                'members' => $allMembers,
+                'all_closers' => $allMembers,
+                'closers' => $allMembers->filter(fn($m) => $m['available'])->values(),
             ]);
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
             return response()->json([
                 'success' => false,
-                'message' => 'Unable to verify closer availability for the selected date and timezone.',
-                'closers' => [],
-                'all_closers' => [],
+                'message' => 'Unable to verify availability for the selected date and timezone.',
             ], 422);
         }
     }
 
+    /**
+     * Book an Online (Zoom) or Physical (Google Maps + Floor/Dept) meeting with mandatory Sales Head + external Invitees.
+     */
     public function store(Request $request): RedirectResponse|JsonResponse
     {
         $user = Auth::user();
-        if ($user->isCloser()) {
-            abort(403);
-        }
 
         $validated = $request->validate([
             'lead_id' => ['required', 'exists:leads,id'],
-            'closer_id' => ['nullable', 'exists:users,id'],
-            'assign_sales_head' => ['nullable', 'boolean'],
+            'meeting_mode' => ['required', 'in:online,physical'],
+            'sales_person_id' => ['nullable', 'exists:users,id'],
+            'sales_head_id' => ['nullable', 'exists:users,id'],
             'meeting_date' => ['required', 'date_format:Y-m-d'],
             'meeting_time' => ['required', 'date_format:H:i'],
+            'duration_minutes' => ['nullable', 'integer', 'min:15', 'max:240'],
             'client_timezone' => ['required', 'string', 'timezone:all'],
-            'agenda' => ['nullable', 'string'],
-            'notes' => ['nullable', 'string'],
+            'title' => ['nullable', 'string', 'max:255'],
+            'agenda' => ['required', 'string', 'max:3000'],
+            'notes' => ['nullable', 'string', 'max:3000'],
+
+            // Physical meeting location fields
+            'location_address' => ['required_if:meeting_mode,physical', 'nullable', 'string', 'max:500'],
+            'location_details' => ['nullable', 'string', 'max:255'],
+            'location_place_id' => ['nullable', 'string', 'max:255'],
+            'location_lat' => ['nullable', 'numeric', 'between:-90,90'],
+            'location_lng' => ['nullable', 'numeric', 'between:-180,180'],
+            'location_maps_url' => ['nullable', 'url', 'max:1000'],
+
+            // Dynamic Invited Members (Developer, Marketing, etc.)
+            'invitees' => ['nullable', 'array', 'max:15'],
+            'invitees.*.email' => ['nullable', 'email', 'max:255'],
+            'invitees.*.name' => ['nullable', 'string', 'max:150'],
+            'invitees.*.role_label' => ['nullable', 'string', 'max:80'],
+        ], [
+            'location_address.required_if' => 'Meeting Location is required for Physical meetings.',
+            'agenda.required' => 'Please enter a meeting agenda so all participants & invited members know what to prepare.',
         ]);
 
         $lead = Lead::findOrFail($validated['lead_id']);
@@ -241,18 +243,14 @@ class MeetingController extends Controller
             abort(403);
         }
 
-        // Verify lead restrictions (both direct relation AND global phone/email/domain registries)
         if ($lead->isDnc() || $this->dncService->findDncMatch($lead->phone_normalized ?: $lead->phone, $lead->email, $lead->website)) {
-            return $this->bookingErrorResponse($request, 'lead_id', 'Cannot book meeting: Client is in Global DNC Registry.');
-        }
-        if ($lead->isAlreadyClient() || $this->alreadyClientService->findAlreadyClientMatch($lead->phone_normalized ?: $lead->phone, $lead->email, $lead->website)) {
-            return $this->bookingErrorResponse($request, 'lead_id', 'Cannot book meeting: Client has already purchased a deal.');
+            return $this->bookingErrorResponse($request, 'lead_id', 'Cannot book meeting: Contact is in the Global DNC Registry.');
         }
         if ($lead->isUnderNotInterestedRestriction()) {
-            return $this->bookingErrorResponse($request, 'lead_id', 'Cannot book meeting: Client is currently restricted under Not Interested.');
+            return $this->bookingErrorResponse($request, 'lead_id', 'Cannot book meeting: Contact is currently under a 2-month Not Interested restriction.');
         }
 
-        $duration = (int)SystemSetting::get('default_meeting_duration', '60');
+        $duration = (int) ($validated['duration_minutes'] ?? SystemSetting::get('default_meeting_duration', '60'));
         $clientTime = Carbon::parse($validated['meeting_date'] . ' ' . $validated['meeting_time'], $validated['client_timezone']);
         $startUtc = $clientTime->copy()->setTimezone('UTC');
         $endUtc = $startUtc->copy()->addMinutes($duration);
@@ -261,138 +259,111 @@ class MeetingController extends Controller
             return $this->bookingErrorResponse($request, 'meeting_time', 'Meeting date and time cannot be in the past.');
         }
 
-        // Resolve active Sales Head
-        $salesHead = $this->availabilityService->getActiveSalesHead();
-        $bookMeetingColumn = CallingBoardColumn::findBySystemKey(CallingBoardColumn::SYSTEM_BOOK_MEETING);
+        // Resolve MANDATORY Sales Head
+        $salesHead = !empty($validated['sales_head_id'])
+            ? User::with('role')->find($validated['sales_head_id'])
+            : $this->availabilityService->getActiveSalesHead();
 
-        $closer = null;
-        if (!empty($validated['closer_id'])) {
-            $closer = User::with('role')->findOrFail($validated['closer_id']);
-            if (!$closer->isCloser() || $closer->status !== 'active') {
-                return $this->bookingErrorResponse($request, 'closer_id', 'Selected user must be an active Closer.');
-            }
+        if (!$salesHead || !$salesHead->isAdmin() || $salesHead->status !== 'active') {
+            return $this->bookingErrorResponse($request, 'sales_head_id', 'An active Sales Head is mandatory for every Online and Physical meeting.');
         }
 
+        // Resolve Sales Person (if Sales Person is booking, default to self; if Sales Head books, use selected or lead owner)
+        $salesPerson = null;
+        if (!empty($validated['sales_person_id'])) {
+            $salesPerson = User::with('role')->find($validated['sales_person_id']);
+        } elseif ($user->isSalesPerson()) {
+            $salesPerson = $user;
+        } elseif ($lead->assigned_sales_person_id) {
+            $salesPerson = User::with('role')->find($lead->assigned_sales_person_id);
+        }
+
+        // Auto-build Google Maps URL for Physical Meetings
+        $mapsUrl = null;
+        if ($validated['meeting_mode'] === 'physical') {
+            $mapsUrl = !empty($validated['location_maps_url'])
+                ? trim($validated['location_maps_url'])
+                : Meeting::buildGoogleMapsUrl(
+                    $validated['location_address'] ?? null,
+                    $validated['location_place_id'] ?? null,
+                    isset($validated['location_lat']) ? (float) $validated['location_lat'] : null,
+                    isset($validated['location_lng']) ? (float) $validated['location_lng'] : null
+                );
+        }
+
+        $bookMeetingColumn = CallingBoardColumn::findBySystemKey(CallingBoardColumn::SYSTEM_BOOK_MEETING);
         $bookingError = null;
-        $bookingErrorField = 'closer_id';
 
         $meeting = DB::transaction(function () use (
-            $lead, $user, &$closer, $salesHead, $startUtc, $endUtc, $duration, $validated, $bookMeetingColumn, &$bookingError, &$bookingErrorField
+            $lead, $user, $salesPerson, $salesHead, $startUtc, $endUtc, $duration, $validated, $mapsUrl, $bookMeetingColumn, &$bookingError
         ) {
             $lockedLead = Lead::whereKey($lead->id)->lockForUpdate()->firstOrFail();
 
-            // Flow A: Specific eligible Closer selected
-            if ($closer !== null) {
-                User::whereKey($closer->id)->lockForUpdate()->first();
+            // Lock Sales Head & Sales Person rows to prevent concurrent double-booking
+            User::whereKey($salesHead->id)->lockForUpdate()->first();
+            if ($salesPerson && $salesPerson->id !== $salesHead->id) {
+                User::whereKey($salesPerson->id)->lockForUpdate()->first();
+            }
 
-                if (!$this->availabilityService->isCloserAvailable($closer, $startUtc, $endUtc)) {
-                    $bookingErrorField = 'closer_id';
-                    $bookingError = 'Selected Closer is not available during this time slot. Please select another time or Closer.';
+            // Enforce hard conflict checks for BOTH Sales Head (mandatory) and Sales Person
+            $headConflict = $this->availabilityService->hasHardSchedulingConflict($salesHead, $startUtc, $endUtc);
+            if ($headConflict !== null) {
+                $bookingError = $headConflict;
+                return null;
+            }
+            if ($salesPerson && $salesPerson->id !== $salesHead->id) {
+                $spConflict = $this->availabilityService->hasHardSchedulingConflict($salesPerson, $startUtc, $endUtc);
+                if ($spConflict !== null) {
+                    $bookingError = $spConflict;
                     return null;
                 }
-
-                $initialQualification = $user->isBooker()
-                    ? Meeting::QUALIFICATION_PENDING_REVIEW
-                    : Meeting::QUALIFICATION_QUALIFIED;
-
-                $meeting = Meeting::create([
-                    'lead_id' => $lockedLead->id,
-                    'booked_by_id' => $user->id,
-                    'closer_id' => $closer->id,
-                    'sales_head_id' => $salesHead?->id,
-                    'assigned_to_sales_head' => false,
-                    'title' => 'First Consultation with ' . $lockedLead->business_name,
-                    'agenda' => $validated['agenda'] ?? 'First discovery and sales consultation',
-                    'notes' => $validated['notes'] ?? null,
-                    'scheduled_start_utc' => $startUtc,
-                    'scheduled_end_utc' => $endUtc,
-                    'duration_minutes' => $duration,
-                    'client_timezone' => $validated['client_timezone'],
-                    'closer_timezone' => $closer->timezone ?: 'UTC',
-                    'status' => 'confirmed',
-                    'qualification_status' => $initialQualification,
-                    'is_first_meeting' => true,
-                ]);
-
-                $leadUpdates = [
-                    'assigned_closer_id' => $closer->id,
-                    'status' => 'meeting_scheduled',
-                    'next_follow_up_date' => $startUtc,
-                    'last_contact_date' => now(),
-                ];
-                if ($bookMeetingColumn) {
-                    $leadUpdates['calling_column_id'] = $bookMeetingColumn->id;
-                    $leadUpdates['calling_status_updated_at'] = now();
-                }
-                $lockedLead->update($leadUpdates);
-
-                MeetingAttendance::create([
-                    'meeting_id' => $meeting->id,
-                    'overall_status' => 'pending',
-                    'closer_attended' => false,
-                    'sales_head_attended' => false,
-                    'client_attended' => false,
-                    'recorded_by' => $user->id,
-                ]);
-
-                AuditService::log('meeting_booked', $meeting, null, [
-                    'business_name' => $lockedLead->business_name,
-                    'booked_by' => $user->name,
-                    'closer' => $closer->name,
-                    'assigned_to_sales_head' => false,
-                    'start_utc' => $startUtc->toIso8601String(),
-                ], $user);
-
-                return $meeting;
             }
 
-            // Flow B: Sales Head Fallback — ONLY allowed when zero eligible Closers are available
-            $availableClosers = $this->availabilityService->getAvailableClosers($startUtc, $duration, $validated['client_timezone']);
-            if ($availableClosers->count() > 0) {
-                $bookingErrorField = 'closer_id';
-                $bookingError = 'An eligible Closer is available for this slot. Please select an available Closer.';
-                return null;
-            }
-
-            if (!$salesHead) {
-                $bookingErrorField = 'meeting_time';
-                $bookingError = 'No Closer is available and no active Sales Head is configured. Please select another slot.';
-                return null;
-            }
-
-            // Lock Sales Head row and recheck availability using existing conflict rules
-            User::whereKey($salesHead->id)->lockForUpdate()->first();
-            $shEval = $this->availabilityService->evaluateSalesHead($salesHead, $startUtc, $endUtc);
-            if (!$shEval['available']) {
-                $bookingErrorField = 'meeting_time';
-                $bookingError = 'Conflict: No Closer is available and the Sales Head is also unavailable for this slot (' . $shEval['reason_label'] . '). Please select another time slot.';
-                return null;
-            }
-
-            $initialQualification = $user->isBooker()
-                ? Meeting::QUALIFICATION_PENDING_REVIEW
-                : Meeting::QUALIFICATION_QUALIFIED;
+            $modeLabel = $validated['meeting_mode'] === 'physical' ? 'Physical Meeting' : 'Online Consultation';
+            $title = !empty($validated['title']) ? trim($validated['title']) : "{$modeLabel} — {$lockedLead->business_name}";
 
             $meeting = Meeting::create([
                 'lead_id' => $lockedLead->id,
                 'booked_by_id' => $user->id,
-                'closer_id' => null,
+                'sales_person_id' => $salesPerson?->id,
+                'closer_id' => $salesPerson?->id ?? $salesHead->id,
                 'sales_head_id' => $salesHead->id,
-                'assigned_to_sales_head' => true,
-                'title' => 'First Consultation with ' . $lockedLead->business_name,
-                'agenda' => $validated['agenda'] ?? 'First discovery and sales consultation',
+                'assigned_to_sales_head' => $salesPerson === null,
+                'meeting_mode' => $validated['meeting_mode'],
+                'location_address' => $validated['meeting_mode'] === 'physical' ? trim((string) $validated['location_address']) : null,
+                'location_details' => $validated['meeting_mode'] === 'physical' && !empty($validated['location_details']) ? trim((string) $validated['location_details']) : null,
+                'location_place_id' => $validated['meeting_mode'] === 'physical' ? ($validated['location_place_id'] ?? null) : null,
+                'location_lat' => $validated['meeting_mode'] === 'physical' ? ($validated['location_lat'] ?? null) : null,
+                'location_lng' => $validated['meeting_mode'] === 'physical' ? ($validated['location_lng'] ?? null) : null,
+                'location_maps_url' => $mapsUrl,
+                'title' => $title,
+                'agenda' => trim($validated['agenda']),
                 'notes' => $validated['notes'] ?? null,
                 'scheduled_start_utc' => $startUtc,
                 'scheduled_end_utc' => $endUtc,
                 'duration_minutes' => $duration,
                 'client_timezone' => $validated['client_timezone'],
-                'closer_timezone' => $salesHead->timezone ?: 'UTC',
+                'closer_timezone' => ($salesPerson?->timezone ?: $salesHead->timezone) ?: 'Asia/Karachi',
                 'status' => 'confirmed',
-                'qualification_status' => $initialQualification,
-                'is_first_meeting' => true,
+                'is_first_meeting' => $lockedLead->meetings()->count() === 0,
             ]);
 
-            // Keep lead locked in Book Meeting; do not assign a nonexistent Closer
+            // Save External Invited Members (Developer, Marketing, etc.)
+            $seenInvitees = [];
+            foreach (($validated['invitees'] ?? []) as $inv) {
+                $email = strtolower(trim((string) ($inv['email'] ?? '')));
+                if ($email === '' || isset($seenInvitees[$email])) {
+                    continue;
+                }
+                $seenInvitees[$email] = true;
+                MeetingInvitee::create([
+                    'meeting_id' => $meeting->id,
+                    'email' => $email,
+                    'name' => !empty($inv['name']) ? trim((string) $inv['name']) : null,
+                    'role_label' => !empty($inv['role_label']) ? trim((string) $inv['role_label']) : 'Team Member',
+                ]);
+            }
+
             $leadUpdates = [
                 'status' => 'meeting_scheduled',
                 'next_follow_up_date' => $startUtc,
@@ -415,10 +386,11 @@ class MeetingController extends Controller
 
             AuditService::log('meeting_booked', $meeting, null, [
                 'business_name' => $lockedLead->business_name,
-                'booked_by' => $user->name,
-                'closer' => null,
+                'meeting_mode' => $meeting->meeting_mode,
+                'location' => $meeting->location_address,
+                'sales_person' => $salesPerson?->name,
                 'sales_head' => $salesHead->name,
-                'assigned_to_sales_head' => true,
+                'invitees_count' => count($seenInvitees),
                 'start_utc' => $startUtc->toIso8601String(),
             ], $user);
 
@@ -426,74 +398,46 @@ class MeetingController extends Controller
         });
 
         if (!$meeting) {
-            return $this->bookingErrorResponse(
-                $request,
-                $bookingErrorField,
-                $bookingError ?: 'Selected time slot is unavailable. Please choose another time slot.'
-            );
+            return $this->bookingErrorResponse($request, 'meeting_time', $bookingError ?: 'Selected slot is unavailable.');
         }
 
-        // Integrations Execution (Fail-Safe, Non-Blocking) — executed strictly AFTER meeting record is created
-        $this->zoomService->createMeeting($meeting);
+        // Fail-safe Integrations: Zoom (Online only), Google Calendar (Sales Person + Sales Head + Invitees), Emails, In-App, Slack
+        if ($meeting->isOnline()) {
+            $this->zoomService->createMeeting($meeting);
+        }
         $this->googleCalendarService->syncMeeting($meeting);
-        $this->clickUpService->dispatchEvent('first_meeting_booked', $meeting);
         $this->notificationService->notifyMeetingScheduled($meeting);
-        $this->achievementService->evaluateUser($user);
-        app(\App\Services\GamificationService::class)->recordEvent(
-            $user,
-            'meeting_booked',
-            "meeting_booked:{$meeting->id}",
-            "Booked first meeting with " . ($meeting->lead?->business_name ?? 'Prospect'),
-            [
-                'subject_type' => Meeting::class,
-                'subject_id' => $meeting->id,
-                'lead_id' => $meeting->lead_id,
-                'metadata' => ['assigned_to_sales_head' => (bool) $meeting->assigned_to_sales_head],
-            ]
-        );
+        $this->slackService->notifyMeetingScheduled($meeting);
+        SendMeetingInvitationEmailsJob::dispatch($meeting->id);
+        $this->achievementService->evaluateUser($salesPerson ?? $user);
 
-        $assigneeLabel = $meeting->assigned_to_sales_head
-            ? ('Sales Head (' . ($salesHead?->name ?? 'Sales Head') . ')')
-            : ('Closer ' . ($closer?->name ?? 'Assigned Closer'));
+        $modeDesc = $meeting->isPhysical() ? 'Physical Meeting' : 'Online Meeting';
 
         if ($request->wantsJson()) {
-            $viewerTz = $user->timezone ?: 'UTC';
-            $payload = [
+            $viewerTz = $user->timezone ?: 'Asia/Karachi';
+            return response()->json([
                 'success' => true,
-                'message' => 'Meeting successfully booked and assigned to ' . $assigneeLabel . '.',
+                'message' => "{$modeDesc} booked! Invitations & confirmation emails queued for all attendees.",
                 'meeting' => [
                     'id' => $meeting->id,
                     'title' => $meeting->title,
+                    'meeting_mode' => $meeting->meeting_mode,
+                    'location_address' => $meeting->location_address,
+                    'location_maps_url' => $meeting->effective_maps_url,
                     'status' => $meeting->status,
-                    'qualification_status' => $meeting->qualification_status,
-                    'qualification_label' => $meeting->qualification_label,
-                    'assigned_to_sales_head' => (bool) $meeting->assigned_to_sales_head,
-                    'assignee_name' => $meeting->assignee_display_name,
-                    'closer_name' => $closer?->name,
-                    'sales_head_name' => $salesHead?->name,
-                    'booked_by_name' => $user->name,
+                    'sales_person_name' => $salesPerson?->name,
+                    'sales_head_name' => $salesHead->name,
                     'viewer_slot_label' => TimezoneHelper::formatRange($meeting->scheduled_start_utc, $meeting->scheduled_end_utc, $viewerTz, true),
-                    'client_slot_label' => TimezoneHelper::formatRange($meeting->scheduled_start_utc, $meeting->scheduled_end_utc, $meeting->client_timezone ?: 'UTC', true),
                     'show_url' => route('meetings.show', $meeting->id),
-                    'reschedule_url' => route('rescheduling.create', $meeting->id),
-                    'can_reschedule' => ($user->isAdmin() || ($user->isBooker() && (int) $meeting->booked_by_id === (int) $user->id)) && $meeting->status === 'confirmed',
-                    'can_cancel' => $meeting->status === 'confirmed' && ($user->isAdmin() || (int) $meeting->booked_by_id === (int) $user->id),
-                    'cancel_url' => route('meetings.cancel', $meeting->id),
-                    'can_join' => $user->canJoinMeeting($meeting),
+                    'join_url' => $meeting->isOnline() && $meeting->zoom_join_url ? route('meetings.join', $meeting->id) : null,
                 ],
                 'calling_column_id' => $bookMeetingColumn?->id,
                 'is_locked_book_meeting' => true,
-            ];
-
-            // Only include join link when authorized (assigned Closer or Sales Head/Admin — never Booker)
-            if ($user->canJoinMeeting($meeting) && $meeting->zoom_join_url) {
-                $payload['meeting']['join_url'] = route('meetings.join', $meeting->id);
-            }
-
-            return response()->json($payload, 201);
+            ], 201);
         }
 
-        return redirect()->route('meetings.show', $meeting->id)->with('success', 'Meeting successfully booked and assigned to ' . $assigneeLabel . '.');
+        return redirect()->route('meetings.show', $meeting->id)
+            ->with('success', "{$modeDesc} booked with Sales Head ({$salesHead->name})! Email invitations sent to all participants and client.");
     }
 
     protected function bookingErrorResponse(Request $request, string $field, string $message): RedirectResponse|JsonResponse
@@ -512,10 +456,7 @@ class MeetingController extends Controller
     public function show(Meeting $meeting): View
     {
         $user = Auth::user();
-        if ($user->isBooker() && $meeting->booked_by_id !== $user->id) {
-            abort(403);
-        }
-        if ($user->isCloser() && $meeting->closer_id !== $user->id) {
+        if (!$user->canAccessMeeting($meeting)) {
             abort(403);
         }
 
@@ -523,44 +464,33 @@ class MeetingController extends Controller
             'lead.additionalPhones',
             'lead.contactActivities.user',
             'lead.documents',
+            'salesPerson',
             'closer',
             'bookedBy',
             'salesHead',
+            'invitees',
             'attendance',
             'outcome',
             'reschedulingRequests.requestedBy',
-            'qualificationReviewedByUser',
-            'disqualificationRequestedByUser',
-            'qualificationAdminByUser',
         ]);
 
         $canJoinMeeting = $user->canJoinMeeting($meeting);
         $hasZoomLink = !empty($meeting->zoom_join_url);
 
-        // Defense-in-depth: never pass Zoom join/start URLs into Booker-facing views or objects
-        if (!$canJoinMeeting) {
-            $meeting->setAttribute('zoom_join_url', null);
-            $meeting->setAttribute('zoom_start_url', null);
-        }
-
         return view('meetings.show', compact('meeting', 'canJoinMeeting', 'hasZoomLink'));
     }
 
-    /**
-     * Server-side guarded meeting join redirect:
-     * Strictly accessible only to the assigned Closer and authorized Sales Head (Admin).
-     */
     public function join(Meeting $meeting): RedirectResponse
     {
         $user = Auth::user();
         if (!$user->canJoinMeeting($meeting)) {
-            abort(403, 'Meeting join access is restricted to the assigned Closer and authorized Sales Head.');
+            abort(403, 'Unauthorized to join this meeting.');
         }
 
         $joinUrl = trim((string) $meeting->zoom_join_url);
         if ($joinUrl === '' || (!str_starts_with($joinUrl, 'https://') && !str_starts_with($joinUrl, 'http://'))) {
             return redirect()->route('meetings.show', $meeting->id)
-                ->with('info', 'Zoom meeting join link has not been provisioned yet.');
+                ->with('info', 'Zoom meeting link has not been provisioned yet.');
         }
 
         AuditService::log('meeting_join_accessed', $meeting, null, [
@@ -571,27 +501,18 @@ class MeetingController extends Controller
         return redirect()->away($joinUrl);
     }
 
-    /**
-     * Cancel a confirmed meeting while keeping the lead locked in Book Meeting.
-     * Applies existing role/ownership permissions (Admin, owning Booker, or assigned Closer).
-     */
     public function cancel(Request $request, Meeting $meeting): RedirectResponse|JsonResponse
     {
         $user = Auth::user();
-        $canCancel = $user->isAdmin()
-            || ($user->isBooker() && (int) $meeting->booked_by_id === (int) $user->id)
-            || ($user->isCloser() && $meeting->closer_id !== null && (int) $meeting->closer_id === (int) $user->id);
-
-        if (!$canCancel) {
+        if (!$user->canAccessMeeting($meeting)) {
             abort(403, 'Unauthorized to cancel this meeting.');
         }
 
         if ($meeting->status !== 'confirmed') {
-            $msg = 'Only confirmed meetings can be cancelled (current status: ' . ucfirst($meeting->status) . ').';
-            if ($request->wantsJson()) {
-                return response()->json(['success' => false, 'message' => $msg], 422);
-            }
-            return back()->withErrors(['cancellation_reason' => $msg]);
+            $msg = 'Only confirmed meetings can be cancelled.';
+            return $request->wantsJson()
+                ? response()->json(['success' => false, 'message' => $msg], 422)
+                : back()->withErrors(['cancellation_reason' => $msg]);
         }
 
         $validated = $request->validate([
@@ -618,7 +539,6 @@ class MeetingController extends Controller
 
             $this->notificationService->cancelMeetingReminders($meeting);
 
-            // Keep lead locked in Book Meeting (never clear calling_column_id)
             if ($meeting->lead) {
                 $meeting->lead->contactActivities()->create([
                     'user_id' => $user->id,
@@ -639,47 +559,26 @@ class MeetingController extends Controller
 
         $meeting->refresh();
         $this->notificationService->notifyMeetingCancelled($meeting, $user, $reason);
-        app(\App\Services\GamificationService::class)->recordEvent(
-            $user,
-            'meeting_cancelled',
-            "meeting_cancelled:{$meeting->id}",
-            "Cancelled meeting with " . ($meeting->lead?->business_name ?? 'Prospect'),
-            [
-                'subject_type' => Meeting::class,
-                'subject_id' => $meeting->id,
-                'lead_id' => $meeting->lead_id,
-            ],
-            null,
-            false
-        );
 
         if ($request->wantsJson()) {
             return response()->json([
                 'success' => true,
-                'message' => 'Meeting cancelled. The lead remains in Book Meeting.',
-                'meeting' => [
-                    'id' => $meeting->id,
-                    'status' => $meeting->status,
-                    'cancellation_reason' => $meeting->cancellation_reason,
-                ],
+                'message' => 'Meeting cancelled successfully.',
+                'meeting' => ['id' => $meeting->id, 'status' => $meeting->status],
             ]);
         }
 
-        return back()->with('success', 'Meeting cancelled successfully. The lead remains locked in Book Meeting.');
+        return back()->with('success', 'Meeting cancelled successfully.');
     }
 
     /**
-     * Closer records meeting attendance and outcome
+     * Record meeting attendance and outcome (accessible to Sales Person AND Sales Head).
      */
     public function recordOutcome(Request $request, Meeting $meeting): RedirectResponse
     {
         $user = Auth::user();
-        if (!$user->isCloser() && !$user->isAdmin()) {
-            abort(403, 'Only the assigned Closer or Admin can record meeting outcomes.');
-        }
-
-        if ($user->isCloser() && (int) $meeting->closer_id !== (int) $user->id) {
-            abort(403, 'Unauthorized: Only the assigned Closer or Admin can record outcomes for this meeting.');
+        if (!$user->canAccessMeeting($meeting)) {
+            abort(403, 'Unauthorized to record outcomes for this meeting.');
         }
 
         if ($meeting->status === 'cancelled' && !$user->isAdmin()) {
@@ -700,9 +599,7 @@ class MeetingController extends Controller
             'next_follow_up_at' => ['nullable', 'date'],
         ]);
 
-        $createdFollowUp = null;
-        DB::transaction(function () use ($meeting, $validated, $user, $request, &$createdFollowUp) {
-            // 1. Save Attendance
+        DB::transaction(function () use ($meeting, $validated, $user, $request) {
             MeetingAttendance::updateOrCreate(
                 ['meeting_id' => $meeting->id],
                 [
@@ -715,13 +612,12 @@ class MeetingController extends Controller
                 ]
             );
 
-            // 2. Save Outcome (when Sales Head fallback applies, credit sales_head_id / recording admin)
-            $effectiveCloserId = $meeting->closer_id ?: ($meeting->sales_head_id ?: $user->id);
+            $ownerId = $meeting->sales_person_id ?: ($meeting->closer_id ?: $user->id);
             MeetingOutcome::updateOrCreate(
                 ['meeting_id' => $meeting->id],
                 [
                     'lead_id' => $meeting->lead_id,
-                    'closer_id' => $effectiveCloserId,
+                    'closer_id' => $ownerId,
                     'outcome' => $validated['outcome'],
                     'outcome_notes' => $validated['outcome_notes'],
                     'client_feedback' => $validated['client_feedback'] ?? null,
@@ -731,7 +627,6 @@ class MeetingController extends Controller
                 ]
             );
 
-            // 3. Update Meeting Status accurately
             $newMeetingStatus = match ($validated['attendance_status']) {
                 'cancelled' => 'cancelled',
                 'rescheduled' => 'rescheduled',
@@ -739,15 +634,13 @@ class MeetingController extends Controller
             };
             $meeting->update(['status' => $newMeetingStatus]);
 
-            // Cancel pending reminders if meeting is no longer upcoming
             if (in_array($newMeetingStatus, ['cancelled', 'completed'], true)) {
                 $this->notificationService->cancelMeetingReminders($meeting);
             }
 
-            // 4. Update Lead Status & Trigger Restrictions if Not Interested (skip positive lead status overwrite if cancelled)
             $outcome = $validated['outcome'];
             if ($newMeetingStatus === 'cancelled') {
-                // Keep lead protected from false progression on cancelled meetings
+                // no progression
             } elseif ($outcome === 'not_interested') {
                 $this->notInterestedService->markNotInterested($meeting->lead, $user, $validated['outcome_notes']);
             } elseif (!in_array($meeting->lead->status, ['deal_won', 'dnc'], true)) {
@@ -763,21 +656,16 @@ class MeetingController extends Controller
                     'client_requested_reschedule' => 'meeting_completed',
                 ];
 
-                $newLeadStatus = $leadStatusMap[$outcome] ?? 'meeting_completed';
                 $meeting->lead->update([
-                    'status' => $newLeadStatus,
+                    'status' => $leadStatusMap[$outcome] ?? 'meeting_completed',
                     'next_follow_up_date' => !empty($validated['next_follow_up_at']) ? Carbon::parse($validated['next_follow_up_at']) : null,
                 ]);
 
-                // Create or update follow-up task cleanly without duplicating on repeated outcome edits
-                if (in_array($outcome, ['follow_up_required', 'demo_requested', 'proposal_requested', 'negotiation'])) {
-                    $createdFollowUp = FollowUp::updateOrCreate(
+                if (in_array($outcome, ['follow_up_required', 'demo_requested', 'proposal_requested', 'negotiation'], true)) {
+                    FollowUp::updateOrCreate(
+                        ['lead_id' => $meeting->lead_id, 'meeting_id' => $meeting->id],
                         [
-                            'lead_id' => $meeting->lead_id,
-                            'meeting_id' => $meeting->id,
-                        ],
-                        [
-                            'assigned_to' => $effectiveCloserId,
+                            'assigned_to' => $ownerId,
                             'created_by' => $user->id,
                             'task_type' => $outcome === 'demo_requested' ? 'demo' : ($outcome === 'proposal_requested' ? 'proposal' : 'follow_up'),
                             'title' => ucfirst(str_replace('_', ' ', $outcome)) . ' for ' . $meeting->lead->business_name,
@@ -796,52 +684,8 @@ class MeetingController extends Controller
             ], $user);
         });
 
-        // Non-blocking ClickUp Event Triggers based on Meeting Outcome
-        if ($validated['outcome'] === 'demo_requested') {
-            $this->clickUpService->dispatchEvent('demo_requested', $meeting);
-        } elseif ($validated['outcome'] === 'proposal_requested') {
-            $this->clickUpService->dispatchEvent('proposal_requested', $meeting);
-        } elseif ($createdFollowUp) {
-            $this->clickUpService->dispatchEvent('sales_followup_created', $createdFollowUp);
-        }
+        $this->achievementService->evaluateUser($meeting->salesPerson ?? $user);
 
-        // Evaluate Verified Achievements & Gamification Progress for Closer & Booker
-        $gamActor = ($meeting->closer && $user->isCloser()) ? $meeting->closer : ($meeting->closer ?: $user);
-        if ($gamActor && $gamActor->isCloser()) {
-            $gamService = app(\App\Services\GamificationService::class);
-            $gamService->recordEvent(
-                $gamActor,
-                'meeting_outcome_recorded',
-                "meeting_outcome:{$meeting->id}",
-                "Logged outcome (" . ucwords(str_replace('_', ' ', $validated['outcome'])) . ") for " . ($meeting->lead?->business_name ?? 'Prospect'),
-                [
-                    'subject_type' => Meeting::class,
-                    'subject_id' => $meeting->id,
-                    'lead_id' => $meeting->lead_id,
-                    'metadata' => ['outcome' => $validated['outcome'], 'attendance' => $validated['attendance_status']],
-                ]
-            );
-            if ($validated['attendance_status'] === 'meeting_held') {
-                $gamService->recordEvent(
-                    $gamActor,
-                    'meeting_held',
-                    "meeting_held:{$meeting->id}",
-                    "Conducted consultation with " . ($meeting->lead?->business_name ?? 'Prospect'),
-                    [
-                        'subject_type' => Meeting::class,
-                        'subject_id' => $meeting->id,
-                        'lead_id' => $meeting->lead_id,
-                    ]
-                );
-            }
-        }
-        if ($meeting->closer) {
-            $this->achievementService->evaluateUser($meeting->closer);
-        }
-        if ($meeting->bookedBy) {
-            $this->achievementService->evaluateUser($meeting->bookedBy);
-        }
-
-        return back()->with('success', 'Meeting attendance and outcome recorded successfully.');
+        return back()->with('success', 'Meeting attendance & outcome recorded successfully.');
     }
 }

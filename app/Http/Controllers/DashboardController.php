@@ -4,19 +4,21 @@ namespace App\Http\Controllers;
 
 use App\Models\AlreadyClient;
 use App\Models\AuditLog;
+use App\Models\ClientProject;
+use App\Models\DailySalesReport;
 use App\Models\DealClosureRequest;
 use App\Models\DncRecord;
 use App\Models\FollowUp;
 use App\Models\Lead;
 use App\Models\Meeting;
 use App\Models\ReschedulingRequest;
+use App\Models\SystemSetting;
 use App\Models\Target;
 use App\Models\User;
 use App\Models\UserAchievement;
-use App\Models\UserLevelUnlock;
-use App\Models\UserMissionCompletion;
+use App\Models\WhatsAppConversation;
 use App\Services\AchievementService;
-use App\Services\GamificationService;
+use App\Services\DailyReportService;
 use App\Services\LeaderboardService;
 use App\Services\PerformanceReportService;
 use App\Services\PerformanceService;
@@ -33,8 +35,8 @@ class DashboardController extends Controller
         protected TargetService $targetService,
         protected LeaderboardService $leaderboardService,
         protected AchievementService $achievementService,
-        protected GamificationService $gamificationService,
-        protected PerformanceReportService $performanceReportService
+        protected PerformanceReportService $performanceReportService,
+        protected DailyReportService $dailyReportService
     ) {}
 
     public function index(Request $request): View
@@ -43,64 +45,69 @@ class DashboardController extends Controller
 
         if ($user->isAdmin()) {
             return $this->adminDashboard($request, $user);
-        } elseif ($user->isBooker()) {
-            return $this->bookerDashboard($request, $user);
-        } else {
-            return $this->closerDashboard($request, $user);
         }
+
+        return $this->salesPersonDashboard($request, $user);
     }
 
     protected function adminDashboard(Request $request, User $admin): View
     {
-        $today = Carbon::today();
+        $today = Carbon::today('Asia/Karachi');
         $range = $request->input('range', '30d');
         [$startDate, $endDate] = match ($range) {
-            'today' => [now()->startOfDay(), now()->endOfDay()],
+            'today' => [now('Asia/Karachi')->startOfDay()->setTimezone('UTC'), now('Asia/Karachi')->endOfDay()->setTimezone('UTC')],
             '7d' => [now()->subDays(6)->startOfDay(), now()->endOfDay()],
             '90d' => [now()->subDays(89)->startOfDay(), now()->endOfDay()],
             'month' => [now()->startOfMonth(), now()->endOfMonth()],
             'all' => [Carbon::create(2020, 1, 1), now()->endOfDay()],
             default => [now()->subDays(29)->startOfDay(), now()->endOfDay()],
         };
-        $roleFilter = in_array($request->input('role'), ['all', 'booker', 'closer'], true)
-            ? $request->input('role')
-            : 'all';
         $personFilter = $request->filled('user_id') ? (int) $request->input('user_id') : null;
+        $currency = SystemSetting::get('default_currency', 'PKR');
 
-        // Users & Team KPIs
-        $totalBookers = User::whereHas('role', fn($q) => $q->where('name', 'booker'))->count();
-        $totalClosers = User::whereHas('role', fn($q) => $q->where('name', 'closer'))->count();
+        // Team KPIs
+        $totalSalesPersons = User::whereHas('role', fn($q) => $q->where('name', 'sales_person'))->count();
         $activeUsers = User::where('status', 'active')->count();
 
-        // Lead KPIs
+        // Lead & Distribution Pool KPIs
         $totalLeads = Lead::count();
         $activeLeads = Lead::whereNotIn('status', ['not_interested', 'dnc', 'deal_lost'])->count();
+        $unassignedPoolCount = Lead::where('lead_pool_status', 'unassigned')
+            ->whereNull('assigned_sales_person_id')
+            ->whereNotIn('status', ['dnc', 'deal_won'])
+            ->count();
 
-        // Meeting KPIs
-        $meetingsToday = Meeting::whereDate('scheduled_start_utc', $today)->where('status', 'confirmed')->count();
+        // Meeting KPIs (Online + Physical)
+        $meetingsToday = Meeting::whereDate('scheduled_start_utc', now()->toDateString())->where('status', 'confirmed')->count();
         $upcomingMeetings = Meeting::where('scheduled_start_utc', '>=', now())->where('status', 'confirmed')->count();
+        $physicalMeetingsUpcoming = Meeting::where('scheduled_start_utc', '>=', now())->where('status', 'confirmed')->where('meeting_mode', 'physical')->count();
+        $onlineMeetingsUpcoming = Meeting::where('scheduled_start_utc', '>=', now())->where('status', 'confirmed')->where('meeting_mode', 'online')->count();
         $completedMeetings = Meeting::where('status', 'completed')->count();
-        $cancelledMeetings = Meeting::where('status', 'cancelled')->count();
-        $clientNoShows = Meeting::whereHas('attendance', fn($q) => $q->where('overall_status', 'client_no_show'))->count();
 
-        // Pipeline & Closure KPIs
-        $followUpsDue = FollowUp::where('status', 'pending')->whereDate('due_date', '<=', $today)->count();
-        $activeDeals = Lead::whereIn('status', ['interested', 'follow_up_required', 'demo_requested', 'demo_scheduled', 'proposal_requested', 'proposal_sent', 'negotiation'])->count();
-        $proposalsPending = Lead::whereIn('status', ['proposal_requested', 'proposal_sent'])->count();
-        $closureRequestsPending = DealClosureRequest::whereIn('status', ['pending_admin', 'resubmitted'])->count();
-        $approvedDeals = DealClosureRequest::where('status', 'admin_approved')->count();
-        $totalApprovedDealValue = (float) DealClosureRequest::where('status', 'admin_approved')->sum('deal_amount');
+        // Revenue KPIs (New Client vs Existing Client Upsell Split!)
+        $awaitingReceiptDeals = DealClosureRequest::whereIn('status', ['awaiting_payment_receipt', 'pending_admin', 'resubmitted'])->count();
+        $wonDealsCount = DealClosureRequest::won()->count();
+        $totalWonRevenue = (float) DealClosureRequest::won()->sum('deal_amount');
+        $newClientRevenue = (float) DealClosureRequest::won()->where('client_type', 'new_client')->sum('deal_amount');
+        $existingClientRevenue = (float) DealClosureRequest::won()->where('client_type', 'existing_client')->sum('deal_amount');
 
-        // Registries
+        // Client Projects & Daily Reports KPIs
+        $activeProjectsCount = ClientProject::where('status', 'active')->count();
+        $todaySubmittedReports = DailySalesReport::whereDate('report_date', $today->toDateString())
+            ->where('status', DailySalesReport::STATUS_SUBMITTED)
+            ->count();
+        $todayDraftReports = DailySalesReport::whereDate('report_date', $today->toDateString())
+            ->where('status', DailySalesReport::STATUS_DRAFT)
+            ->count();
+
+        $followUpsDue = FollowUp::where('status', 'pending')->whereDate('due_date', '<=', now()->toDateString())->count();
         $dncRecordsCount = DncRecord::where('is_active', true)->count();
-        $notInterestedRecordsCount = Lead::where('status', 'not_interested')->where('not_interested_expires_at', '>', now())->count();
         $alreadyClientsCount = AlreadyClient::count();
 
-        // Real Chart Data
+        // Charts & Leaderboard
         $charts = $this->performanceService->getAdminChartData($startDate, $endDate);
+        $topPerformers = $this->leaderboardService->getSalesPersonLeaderboard(now()->startOfMonth(), now()->endOfMonth(), 'monthly')->take(5);
 
-        // Top Performers & Target Achievement Stats
-        $topPerformers = $this->leaderboardService->getOverallLeaderboard(now()->startOfMonth(), now()->endOfMonth(), 'monthly')->take(5);
         $activeTargets = Target::with('user')->where('status', 'active')->orderBy('period_end')->get()->map(function ($t) {
             $t->setAttribute('progress', $this->targetService->evaluateTarget($t));
             return $t;
@@ -108,159 +115,93 @@ class DashboardController extends Controller
         $targetsAchievedCount = $activeTargets->filter(fn($t) => $t->progress['is_achieved'])->count();
 
         // Recent items
-        $recentMeetings = Meeting::with(['lead', 'closer', 'bookedBy'])
+        $recentMeetings = Meeting::with(['lead', 'salesPerson', 'closer', 'salesHead'])
             ->orderBy('scheduled_start_utc', 'desc')
             ->limit(6)
             ->get();
 
-        $recentLeads = Lead::with(['assignedBooker', 'assignedCloser'])
+        $recentLeads = Lead::with(['assignedSalesPerson', 'service'])
             ->orderBy('created_at', 'desc')
             ->limit(6)
             ->get();
 
-        $pendingClosures = DealClosureRequest::with(['lead', 'closer'])
-            ->whereIn('status', ['pending_admin', 'resubmitted'])
+        $pendingReceiptList = DealClosureRequest::with(['lead', 'salesPerson', 'closer', 'service'])
+            ->whereIn('status', ['awaiting_payment_receipt', 'pending_admin', 'resubmitted'])
             ->orderBy('created_at', 'desc')
             ->limit(5)
             ->get();
 
-        // Urgent Disqualification Approvals awaiting Admin decision
-        $urgentDisqualifications = Meeting::with(['lead', 'bookedBy', 'closer', 'disqualificationRequestedByUser'])
-            ->where('qualification_status', Meeting::QUALIFICATION_DISQUALIFICATION_PENDING)
-            ->orderBy('disqualification_requested_at', 'asc')
+        $recentDailyReports = DailySalesReport::with('user')
+            ->orderByDesc('report_date')
+            ->orderByDesc('submitted_at')
             ->limit(6)
             ->get();
-        $urgentDisqualificationCount = Meeting::where('qualification_status', Meeting::QUALIFICATION_DISQUALIFICATION_PENDING)->count();
 
-        // Live Activity Logs across Bookers, Closers & Admin's own actions
         $recentActivityLogs = AuditLog::with('user.role')
             ->orderBy('created_at', 'desc')
             ->limit(10)
             ->get();
 
-        // Team Performance by Role, Person & Date Period (reconciling 100% with PerformanceReportService!)
+        // Unified Sales Team Performance Table
         $teamMembers = User::with('role')
             ->where('status', 'active')
-            ->whereHas('role', fn($q) => $q->whereIn('name', ['booker', 'closer']))
+            ->whereHas('role', fn($q) => $q->where('name', 'sales_person'))
             ->orderBy('name')
             ->get();
 
-        $filteredMembers = $teamMembers->filter(function (User $member) use ($roleFilter, $personFilter) {
-            if ($roleFilter !== 'all' && $member->role?->name !== $roleFilter) {
-                return false;
-            }
-            if ($personFilter && (int) $member->id !== $personFilter) {
-                return false;
-            }
-            return true;
-        })->values();
+        $filteredMembers = $personFilter
+            ? $teamMembers->filter(fn(User $m) => (int) $m->id === $personFilter)->values()
+            : $teamMembers;
 
-        $bookerTeamRows = collect();
-        $closerTeamRows = collect();
-        foreach ($filteredMembers as $member) {
-            if ($member->isBooker()) {
-                $this->gamificationService->evaluateClosedMonthRetentionForUser($member);
-                $rep = $this->performanceReportService->computeBookerMetrics($member, $startDate, $endDate);
-                $bookerTeamRows->push([
-                    'user' => $member,
-                    'metrics' => $rep,
-                    'score' => (int) ($rep['gamification']['total_score'] ?? 0),
-                    'period_points' => (int) ($rep['gamification']['points_earned'] ?? 0),
-                    'level' => $rep['gamification']['current_level'] ?? 'Starter',
-                    'streak' => (int) ($rep['gamification']['streak_days'] ?? 0),
-                ]);
-            } elseif ($member->isCloser()) {
-                $this->gamificationService->evaluateClosedMonthRetentionForUser($member);
-                $rep = $this->performanceReportService->computeCloserMetrics($member, $startDate, $endDate);
-                $closerTeamRows->push([
-                    'user' => $member,
-                    'metrics' => $rep,
-                    'score' => (int) ($rep['gamification']['total_score'] ?? 0),
-                    'period_points' => (int) ($rep['gamification']['points_earned'] ?? 0),
-                    'level' => $rep['gamification']['current_level'] ?? 'Starter',
-                    'streak' => (int) ($rep['gamification']['streak_days'] ?? 0),
-                ]);
-            }
-        }
+        $salesTeamRows = $filteredMembers->map(function (User $member) use ($startDate, $endDate) {
+            return [
+                'user' => $member,
+                'metrics' => $this->performanceReportService->computeSalesPersonMetrics($member, $startDate, $endDate),
+            ];
+        });
 
-        // Top Booker & Top Closer strictly based on their respective role metrics
-        $topBooker = $bookerTeamRows
-            ->sortByDesc(fn($r) => ($r['metrics']['meetings_qualified'] * 1000) + ($r['metrics']['meetings_booked'] * 100) + ($r['metrics']['logged_calls'] * 5) + $r['period_points'])
-            ->first();
-        $topCloser = $closerTeamRows
-            ->sortByDesc(fn($r) => ($r['metrics']['deals_approved'] * 100000) + ($r['metrics']['approved_revenue'] ?? 0) + ($r['metrics']['meetings_held'] * 50) + $r['period_points'])
+        $topSalesPerson = $salesTeamRows
+            ->sortByDesc(fn($r) => ($r['metrics']['deals_won'] * 100000) + ($r['metrics']['approved_revenue'] ?? 0) + ($r['metrics']['meetings_booked'] * 50))
             ->first();
 
-        // Recent Team Achievements, Level Unlocks & Mission Completions
-        $recentGamificationUnlocks = collect()
-            ->merge(
-                UserLevelUnlock::with('user.role')->orderByDesc('unlocked_at')->limit(6)->get()->map(fn($u) => [
-                    'kind' => 'Level Up',
-                    'user' => $u->user,
-                    'title' => $u->level_name_snapshot . ($u->badge_name_snapshot ? ' · ' . $u->badge_name_snapshot : ''),
-                    'points' => (int) $u->points_awarded,
-                    'icon' => $u->icon_snapshot ?: 'crown',
-                    'at' => $u->unlocked_at,
-                ])
-            )
-            ->merge(
-                UserMissionCompletion::with('user.role')->orderByDesc('completed_at')->limit(6)->get()->map(fn($mc) => [
-                    'kind' => ucfirst($mc->period_type) . ' Mission',
-                    'user' => $mc->user,
-                    'title' => $mc->mission_title_snapshot,
-                    'points' => (int) $mc->points_awarded,
-                    'icon' => 'target',
-                    'at' => $mc->completed_at,
-                ])
-            )
-            ->merge(
-                UserAchievement::with(['user.role', 'achievement'])->orderByDesc('unlocked_at')->limit(6)->get()->map(fn($ua) => [
-                    'kind' => 'Achievement',
-                    'user' => $ua->user,
-                    'title' => $ua->title_snapshot ?: ($ua->achievement?->title ?? 'Achievement'),
-                    'points' => (int) ($ua->points_snapshot ?? $ua->achievement?->points ?? 0),
-                    'icon' => $ua->achievement?->icon ?: 'trophy',
-                    'at' => $ua->unlocked_at,
-                ])
-            )
-            ->sortByDesc('at')
-            ->take(8)
-            ->values();
+        $recentMilestones = UserAchievement::with(['user.role', 'achievement'])
+            ->orderByDesc('unlocked_at')
+            ->limit(6)
+            ->get();
 
         return view('dashboards.admin', compact(
+            'currency',
             'range',
-            'roleFilter',
             'personFilter',
             'teamMembers',
-            'bookerTeamRows',
-            'closerTeamRows',
-            'topBooker',
-            'topCloser',
-            'recentGamificationUnlocks',
+            'salesTeamRows',
+            'topSalesPerson',
+            'recentMilestones',
+            'totalSalesPersons',
+            'activeUsers',
             'totalLeads',
             'activeLeads',
-            'totalBookers',
-            'totalClosers',
-            'activeUsers',
+            'unassignedPoolCount',
             'meetingsToday',
             'upcomingMeetings',
+            'physicalMeetingsUpcoming',
+            'onlineMeetingsUpcoming',
             'completedMeetings',
-            'cancelledMeetings',
-            'clientNoShows',
+            'awaitingReceiptDeals',
+            'wonDealsCount',
+            'totalWonRevenue',
+            'newClientRevenue',
+            'existingClientRevenue',
+            'activeProjectsCount',
+            'todaySubmittedReports',
+            'todayDraftReports',
             'followUpsDue',
-            'activeDeals',
-            'proposalsPending',
-            'closureRequestsPending',
-            'approvedDeals',
-            'totalApprovedDealValue',
             'dncRecordsCount',
-            'notInterestedRecordsCount',
             'alreadyClientsCount',
             'recentMeetings',
             'recentLeads',
-            'pendingClosures',
-            'urgentDisqualifications',
-            'urgentDisqualificationCount',
+            'pendingReceiptList',
+            'recentDailyReports',
             'recentActivityLogs',
             'charts',
             'topPerformers',
@@ -269,87 +210,57 @@ class DashboardController extends Controller
         ));
     }
 
-    protected function bookerDashboard(Request $request, User $user): View
+    protected function salesPersonDashboard(Request $request, User $user): View
     {
-        $totalLeads = Lead::where('assigned_booker_id', $user->id)->count();
-        $newLeads = Lead::where('assigned_booker_id', $user->id)->where('status', 'new')->count();
-        $activeLeads = Lead::where('assigned_booker_id', $user->id)
-            ->whereNotIn('status', ['not_interested', 'dnc', 'deal_lost'])
-            ->count();
+        $currency = SystemSetting::get('default_currency', 'PKR');
+        $todayPkt = now('Asia/Karachi')->toDateString();
 
-        $leadsContacted = Lead::where('assigned_booker_id', $user->id)
-            ->whereNotNull('last_contact_date')
-            ->count();
+        // Leads
+        $myLeadQuery = Lead::where(fn($q) => $q->where('assigned_sales_person_id', $user->id)->orWhere('assigned_booker_id', $user->id));
+        $totalLeads = (clone $myLeadQuery)->count();
+        $newLeads = (clone $myLeadQuery)->where('status', 'new')->count();
+        $activeLeads = (clone $myLeadQuery)->whereNotIn('status', ['not_interested', 'dnc', 'deal_lost'])->count();
 
-        $meetingsBooked = Meeting::where('booked_by_id', $user->id)->countsForBookerProgress()->count();
-        $bookingQualificationCounts = [
-            'total' => Meeting::where('booked_by_id', $user->id)->count(),
-            'qualified' => Meeting::where('booked_by_id', $user->id)->countsForBookerProgress()->count(),
-            'pending_review' => Meeting::where('booked_by_id', $user->id)->where('status', '!=', 'cancelled')->where('qualification_status', Meeting::QUALIFICATION_PENDING_REVIEW)->count(),
-            'pending_admin' => Meeting::where('booked_by_id', $user->id)->where('qualification_status', Meeting::QUALIFICATION_DISQUALIFICATION_PENDING)->count(),
-            'disqualified' => Meeting::where('booked_by_id', $user->id)->where('qualification_status', Meeting::QUALIFICATION_DISQUALIFIED)->count(),
-        ];
-        $upcomingMeetings = Meeting::where('booked_by_id', $user->id)
+        // Meetings (Online & Physical)
+        $myMeetingQuery = Meeting::where(fn($q) => $q->where('sales_person_id', $user->id)->orWhere('booked_by_id', $user->id)->orWhere('closer_id', $user->id));
+        $meetingsBooked = (clone $myMeetingQuery)->where('status', '!=', 'cancelled')->count();
+        $upcomingMeetings = (clone $myMeetingQuery)->where('scheduled_start_utc', '>=', now())->where('status', 'confirmed')->count();
+        $todaysMeetings = (clone $myMeetingQuery)->whereDate('scheduled_start_utc', now()->toDateString())->where('status', 'confirmed')->count();
+
+        // Deals & New vs Existing Revenue Split
+        $myDealQuery = DealClosureRequest::where(fn($q) => $q->where('sales_person_id', $user->id)->orWhere('closer_id', $user->id));
+        $dealsAwaitingReceipt = (clone $myDealQuery)->whereIn('status', ['awaiting_payment_receipt', 'pending_admin', 'resubmitted'])->count();
+        $dealsWon = (clone $myDealQuery)->won()->count();
+        $totalWonRevenue = (float) (clone $myDealQuery)->won()->sum('deal_amount');
+        $newClientRevenue = (float) (clone $myDealQuery)->won()->where('client_type', 'new_client')->sum('deal_amount');
+        $existingClientRevenue = (float) (clone $myDealQuery)->won()->where('client_type', 'existing_client')->sum('deal_amount');
+
+        // Already Clients, Active Projects & WhatsApp Unread
+        $myClientsCount = AlreadyClient::where('owner_sales_person_id', $user->id)->count();
+        $activeProjectsCount = ClientProject::where('owner_sales_person_id', $user->id)->where('status', 'active')->count();
+        $unreadWhatsAppCount = (int) WhatsAppConversation::whereHas('account', fn($q) => $q->where('user_id', $user->id))->sum('unread_count');
+
+        // Follow-ups & Daily EOD Report Status
+        $followUpsDue = FollowUp::where('assigned_to', $user->id)->where('status', 'pending')->whereDate('due_date', '<=', now()->toDateString())->count();
+        $todayDailyReport = DailySalesReport::where('user_id', $user->id)->whereDate('report_date', $todayPkt)->first();
+        $pendingDraftReports = $this->dailyReportService->getPendingDraftsForUser($user);
+
+        // Lists
+        $schedule = Meeting::with(['lead', 'salesHead'])
+            ->where(fn($q) => $q->where('sales_person_id', $user->id)->orWhere('closer_id', $user->id)->orWhere('booked_by_id', $user->id))
             ->where('scheduled_start_utc', '>=', now())
             ->where('status', 'confirmed')
-            ->count();
-
-        $completedMeetings = Meeting::where('booked_by_id', $user->id)
-            ->where('status', 'completed')
-            ->count();
-
-        $clientNoShows = Meeting::where('booked_by_id', $user->id)
-            ->whereHas('attendance', fn($q) => $q->where('overall_status', 'client_no_show'))
-            ->count();
-
-        $followUpsCount = FollowUp::where('assigned_to', $user->id)->where('status', 'pending')->count();
-        $conversionRate = $totalLeads > 0 ? round(($meetingsBooked / $totalLeads) * 100, 1) : 0.0;
-
-        $pendingReschedules = ReschedulingRequest::where('requested_by', $user->id)
-            ->where('status', 'pending_admin')
-            ->count();
-
-        $weeklyBooked = Meeting::where('booked_by_id', $user->id)
-            ->countsForBookerProgress()
-            ->whereBetween('created_at', [now()->startOfWeek(), now()->endOfWeek()])
-            ->count();
-
-        $monthlyBooked = Meeting::where('booked_by_id', $user->id)
-            ->countsForBookerProgress()
-            ->whereBetween('created_at', [now()->startOfMonth(), now()->endOfMonth()])
-            ->count();
-
-        // Leads near ownership expiry (within 10 days)
-        $leadsNearExpiry = Lead::where('assigned_booker_id', $user->id)
-            ->whereNotNull('ownership_expires_at')
-            ->whereBetween('ownership_expires_at', [now(), now()->addDays(10)])
-            ->orderBy('ownership_expires_at', 'asc')
+            ->orderBy('scheduled_start_utc', 'asc')
             ->limit(6)
             ->get();
 
-        $myMeetings = Meeting::with(['lead', 'closer'])
-            ->where('booked_by_id', $user->id)
-            ->orderBy('scheduled_start_utc', 'desc')
-            ->limit(6)
+        $myLeads = (clone $myLeadQuery)->with('service')->orderBy('created_at', 'desc')->limit(6)->get();
+        $myActiveProjects = ClientProject::with(['alreadyClient', 'service'])
+            ->where('owner_sales_person_id', $user->id)
+            ->where('status', 'active')
+            ->orderBy('updated_at', 'desc')
+            ->limit(5)
             ->get();
-
-        $myLeads = Lead::where('assigned_booker_id', $user->id)
-            ->orderBy('created_at', 'desc')
-            ->limit(6)
-            ->get();
-
-        // Real Charts, Targets, Leaderboard Position, Gamification Summary & Reconciled Report Metrics
-        $this->gamificationService->evaluateClosedMonthRetentionForUser($user);
-        $charts = $this->performanceService->getBookerChartData($user);
-        $activeTargets = $this->targetService->getTargetsForUser($user, true);
-        $standing = $this->leaderboardService->getUserStanding($user, now()->startOfMonth(), now()->endOfMonth(), 'monthly');
-        $achievements = $this->achievementService->getUserAchievementShowcase($user);
-        $gamification = $this->gamificationService->getUserGamificationSummary($user, $request->input('month'));
-        $celebrations = $this->gamificationService->popAllUnseenCelebrations($user);
-
-        // Reconciled metrics for current month matching Periodic Reports
-        $monthWin = $this->gamificationService->resolveCurrentPeriodWindow('monthly');
-        $bookerReportMetrics = $this->performanceReportService->computeBookerMetrics($user, $monthWin['start_utc'], $monthWin['end_utc']);
 
         $pendingTasks = FollowUp::with('lead')
             ->where('assigned_to', $user->id)
@@ -358,154 +269,42 @@ class DashboardController extends Controller
             ->limit(6)
             ->get();
 
-        return view('dashboards.booker', compact(
+        $pendingReschedules = ReschedulingRequest::where('requested_by', $user->id)->where('status', 'pending_admin')->count();
+
+        // Charts, Targets, Leaderboard & Point-Free Milestones
+        $charts = $this->performanceService->getSalesPersonChartData($user);
+        $activeTargets = $this->targetService->getTargetsForUser($user, true);
+        $standing = $this->leaderboardService->getUserStanding($user, now()->startOfMonth(), now()->endOfMonth(), 'monthly');
+        $achievements = $this->achievementService->getUserAchievementShowcase($user);
+
+        return view('dashboards.sales_person', compact(
+            'currency',
             'totalLeads',
             'newLeads',
             'activeLeads',
-            'leadsContacted',
             'meetingsBooked',
-            'bookingQualificationCounts',
             'upcomingMeetings',
-            'completedMeetings',
-            'clientNoShows',
-            'followUpsCount',
-            'conversionRate',
-            'weeklyBooked',
-            'monthlyBooked',
-            'pendingReschedules',
-            'leadsNearExpiry',
-            'myMeetings',
-            'myLeads',
-            'pendingTasks',
-            'charts',
-            'activeTargets',
-            'standing',
-            'achievements',
-            'gamification',
-            'bookerReportMetrics',
-            'celebrations'
-        ));
-    }
-
-    protected function closerDashboard(Request $request, User $user): View
-    {
-        $today = Carbon::today();
-
-        $totalAssignedClients = Lead::where('assigned_closer_id', $user->id)->count();
-        $activePipeline = Lead::where('assigned_closer_id', $user->id)
-            ->whereNotIn('status', ['deal_won', 'deal_lost', 'not_interested', 'dnc'])
-            ->count();
-
-        $todaysMeetings = Meeting::where('closer_id', $user->id)
-            ->whereDate('scheduled_start_utc', $today)
-            ->where('status', 'confirmed')
-            ->count();
-
-        $upcomingMeetings = Meeting::where('closer_id', $user->id)
-            ->where('scheduled_start_utc', '>=', now())
-            ->where('status', 'confirmed')
-            ->count();
-
-        $completedMeetings = Meeting::where('closer_id', $user->id)
-            ->where('status', 'completed')
-            ->count();
-
-        $followUpMeetingsCount = Meeting::where('closer_id', $user->id)
-            ->where('is_first_meeting', false)
-            ->where('status', '!=', 'cancelled')
-            ->count();
-
-        $clientNoShows = Meeting::where('closer_id', $user->id)
-            ->whereHas('attendance', fn($q) => $q->where('overall_status', 'client_no_show'))
-            ->count();
-
-        $cancelledMeetings = Meeting::where('closer_id', $user->id)
-            ->where('status', 'cancelled')
-            ->count();
-
-        $followUpsDue = FollowUp::where('assigned_to', $user->id)
-            ->where('status', 'pending')
-            ->whereDate('due_date', '<=', $today)
-            ->count();
-
-        $demosRequested = Lead::where('assigned_closer_id', $user->id)->whereIn('status', ['demo_requested', 'demo_scheduled'])->count();
-        $proposalsSent = Lead::where('assigned_closer_id', $user->id)->whereIn('status', ['proposal_requested', 'proposal_sent'])->count();
-        $activeNegotiations = Lead::where('assigned_closer_id', $user->id)->where('status', 'negotiation')->count();
-
-        $closureRequestsPending = DealClosureRequest::where('closer_id', $user->id)
-            ->whereIn('status', ['pending_admin', 'resubmitted'])
-            ->count();
-
-        $approvedDeals = DealClosureRequest::where('closer_id', $user->id)
-            ->where('status', 'admin_approved')
-            ->count();
-
-        $totalApprovedDealValue = (float) DealClosureRequest::where('closer_id', $user->id)
-            ->where('status', 'admin_approved')
-            ->sum('deal_amount');
-
-        $pendingQualificationReviews = Meeting::with(['lead', 'bookedBy'])
-            ->where('closer_id', $user->id)
-            ->where('status', 'confirmed')
-            ->where('qualification_status', Meeting::QUALIFICATION_PENDING_REVIEW)
-            ->orderBy('scheduled_start_utc', 'asc')
-            ->limit(6)
-            ->get();
-
-        $schedule = Meeting::with(['lead', 'bookedBy'])
-            ->where('closer_id', $user->id)
-            ->where('scheduled_start_utc', '>=', now())
-            ->where('status', 'confirmed')
-            ->orderBy('scheduled_start_utc', 'asc')
-            ->limit(6)
-            ->get();
-
-        $pendingTasks = FollowUp::with('lead')
-            ->where('assigned_to', $user->id)
-            ->where('status', 'pending')
-            ->orderBy('due_date', 'asc')
-            ->limit(6)
-            ->get();
-
-        // Real Charts, Targets, Leaderboard Position, Gamification Summary & Reconciled Report Metrics
-        $this->gamificationService->evaluateClosedMonthRetentionForUser($user);
-        $charts = $this->performanceService->getCloserChartData($user);
-        $activeTargets = $this->targetService->getTargetsForUser($user, true);
-        $standing = $this->leaderboardService->getUserStanding($user, now()->startOfMonth(), now()->endOfMonth(), 'monthly');
-        $achievements = $this->achievementService->getUserAchievementShowcase($user);
-        $gamification = $this->gamificationService->getUserGamificationSummary($user, $request->input('month'));
-        $celebrations = $this->gamificationService->popAllUnseenCelebrations($user);
-
-        // Reconciled metrics for current month matching Periodic Reports
-        $monthWin = $this->gamificationService->resolveCurrentPeriodWindow('monthly');
-        $closerReportMetrics = $this->performanceReportService->computeCloserMetrics($user, $monthWin['start_utc'], $monthWin['end_utc']);
-
-        return view('dashboards.closer', compact(
-            'totalAssignedClients',
-            'activePipeline',
             'todaysMeetings',
-            'upcomingMeetings',
-            'completedMeetings',
-            'followUpMeetingsCount',
-            'clientNoShows',
-            'cancelledMeetings',
+            'dealsAwaitingReceipt',
+            'dealsWon',
+            'totalWonRevenue',
+            'newClientRevenue',
+            'existingClientRevenue',
+            'myClientsCount',
+            'activeProjectsCount',
+            'unreadWhatsAppCount',
             'followUpsDue',
-            'demosRequested',
-            'proposalsSent',
-            'activeNegotiations',
-            'closureRequestsPending',
-            'approvedDeals',
-            'totalApprovedDealValue',
-            'pendingQualificationReviews',
+            'todayDailyReport',
+            'pendingDraftReports',
             'schedule',
+            'myLeads',
+            'myActiveProjects',
             'pendingTasks',
+            'pendingReschedules',
             'charts',
             'activeTargets',
             'standing',
-            'achievements',
-            'gamification',
-            'closerReportMetrics',
-            'celebrations'
+            'achievements'
         ));
     }
 }

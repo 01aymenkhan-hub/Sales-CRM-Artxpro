@@ -49,15 +49,15 @@ class UserWorkingSchedule extends Model
         return [
             'day_of_week' => $dayOfWeek,
             'is_working_day' => $isWeekday,
-            'start_time' => '09:00:00',
-            'end_time' => '17:00:00',
-            'break_start_time' => $isWeekday ? '13:00:00' : null,
-            'break_end_time' => $isWeekday ? '14:00:00' : null,
+            'start_time' => '09:30:00',
+            'end_time' => '18:30:00',
+            'break_start_time' => $isWeekday ? '13:30:00' : null,
+            'break_end_time' => $isWeekday ? '14:30:00' : null,
         ];
     }
 
     /**
-     * Ensure every day (Sun-Sat) has a persisted default shift row for a Booker or Closer.
+     * Ensure every day (Sun-Sat) has a persisted default day-shift row for a user.
      */
     public static function initializeDefaultsForUser(User $user): void
     {
@@ -103,8 +103,8 @@ class UserWorkingSchedule extends Model
                     ['user_id' => $user->id, 'day_of_week' => (int) $sched['day_of_week']],
                     [
                         'is_working_day' => $isWorking,
-                        'start_time' => !empty($sched['start_time']) ? self::normalizeTime($sched['start_time']) : '09:00:00',
-                        'end_time' => !empty($sched['end_time']) ? self::normalizeTime($sched['end_time']) : '17:00:00',
+                        'start_time' => !empty($sched['start_time']) ? self::normalizeTime($sched['start_time']) : '09:30:00',
+                        'end_time' => !empty($sched['end_time']) ? self::normalizeTime($sched['end_time']) : '18:30:00',
                         'break_start_time' => !empty($sched['break_start_time']) ? self::normalizeTime($sched['break_start_time']) : null,
                         'break_end_time' => !empty($sched['break_end_time']) ? self::normalizeTime($sched['break_end_time']) : null,
                     ]

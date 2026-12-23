@@ -20,36 +20,47 @@ class PerformanceService
     ) {}
 
     /**
-     * Real database charts for Admin Dashboard
+     * Real database charts for Sales Head Dashboard (with New vs Existing Client Revenue split).
      */
     public function getAdminChartData(Carbon $start, Carbon $end): array
     {
-        // 1. Weekly/Monthly Revenue & Deals Trend (last 6 months or selected range)
+        // 1. 6-month Revenue Trend split by New Client vs Existing Client
         $months = collect();
         $cursor = now()->subMonths(5)->startOfMonth();
         for ($i = 0; $i < 6; $i++) {
             $mStart = $cursor->copy()->startOfMonth();
             $mEnd = $cursor->copy()->endOfMonth();
-            $rev = (float) DealClosureRequest::where('status', 'admin_approved')
-                ->whereBetween('admin_reviewed_at', [$mStart, $mEnd])
+
+            $newRev = (float) DealClosureRequest::won()
+                ->where('client_type', 'new_client')
+                ->whereBetween('won_at', [$mStart, $mEnd])
                 ->sum('deal_amount');
-            $deals = DealClosureRequest::where('status', 'admin_approved')
-                ->whereBetween('admin_reviewed_at', [$mStart, $mEnd])
+
+            $existingRev = (float) DealClosureRequest::won()
+                ->where('client_type', 'existing_client')
+                ->whereBetween('won_at', [$mStart, $mEnd])
+                ->sum('deal_amount');
+
+            $deals = DealClosureRequest::won()
+                ->whereBetween('won_at', [$mStart, $mEnd])
                 ->count();
+
             $meetings = Meeting::where('status', '!=', 'cancelled')
                 ->whereBetween('scheduled_start_utc', [$mStart, $mEnd])
                 ->count();
 
             $months->push([
                 'label' => $mStart->format('M Y'),
-                'revenue' => round($rev, 2),
+                'revenue' => round($newRev + $existingRev, 2),
+                'new_client_revenue' => round($newRev, 2),
+                'existing_client_revenue' => round($existingRev, 2),
                 'deals' => $deals,
                 'meetings' => $meetings,
             ]);
             $cursor->addMonth();
         }
 
-        // 2. Pipeline Distribution (Donut / Horizontal Bar)
+        // 2. Pipeline Distribution
         $stages = PipelineStage::orderBy('sort_order')->get();
         $pipelineLabels = [];
         $pipelineCounts = [];
@@ -63,7 +74,6 @@ class PerformanceService
                 $pipelineColors[] = $stage->color_hex ?: '#365CF5';
             }
         }
-        // Include 'new' & 'contacted' if present
         $newCnt = Lead::where('status', 'new')->count();
         $contactedCnt = Lead::where('status', 'contacted')->count();
         if ($newCnt > 0) {
@@ -77,7 +87,7 @@ class PerformanceService
             array_splice($pipelineColors, $newCnt > 0 ? 1 : 0, 0, ['#7C5CFC']);
         }
 
-        // 3. Weekly Meeting Attendance Breakdown (last 6 weeks: Held, No-Show, Cancelled)
+        // 3. Weekly Meeting Attendance Breakdown (last 6 weeks)
         $weeks = collect();
         $wCursor = now()->subWeeks(5)->startOfWeek();
         for ($w = 0; $w < 6; $w++) {
@@ -103,25 +113,36 @@ class PerformanceService
             $wCursor->addWeek();
         }
 
-        // 4. Booker vs Closer Comparison (within selected date range)
-        $bookers = User::whereHas('role', fn($q) => $q->where('name', 'booker'))->where('status', 'active')->get();
-        $bookerComp = [
-            'labels' => $bookers->pluck('name')->values()->toArray(),
-            'leads' => $bookers->map(fn($b) => Lead::where('assigned_booker_id', $b->id)->whereBetween('created_at', [$start, $end])->count())->values()->toArray(),
-            'booked' => $bookers->map(fn($b) => Meeting::where('booked_by_id', $b->id)->countsForBookerProgress()->whereBetween('created_at', [$start, $end])->count())->values()->toArray(),
+        // 4. Unified Sales Team Comparison (Leads, Meetings Booked, Deals Won, Revenue)
+        $team = User::whereHas('role', fn($q) => $q->where('name', 'sales_person'))
+            ->where('status', 'active')
+            ->orderBy('name')
+            ->get();
+
+        $teamComp = [
+            'labels' => $team->pluck('name')->values()->toArray(),
+            'leads' => $team->map(fn($u) => Lead::where(fn($q) => $q->where('assigned_sales_person_id', $u->id)->orWhere('assigned_booker_id', $u->id))->whereBetween('created_at', [$start, $end])->count())->values()->toArray(),
+            'booked' => $team->map(fn($u) => Meeting::where(fn($q) => $q->where('sales_person_id', $u->id)->orWhere('booked_by_id', $u->id))->where('status', '!=', 'cancelled')->whereBetween('created_at', [$start, $end])->count())->values()->toArray(),
+            'deals' => $team->map(fn($u) => DealClosureRequest::where(fn($q) => $q->where('sales_person_id', $u->id)->orWhere('closer_id', $u->id))->won()->whereBetween('won_at', [$start, $end])->count())->values()->toArray(),
+            'revenue' => $team->map(fn($u) => round((float) DealClosureRequest::where(fn($q) => $q->where('sales_person_id', $u->id)->orWhere('closer_id', $u->id))->won()->whereBetween('won_at', [$start, $end])->sum('deal_amount'), 2))->values()->toArray(),
+            'new_revenue' => $team->map(fn($u) => round((float) DealClosureRequest::where(fn($q) => $q->where('sales_person_id', $u->id)->orWhere('closer_id', $u->id))->won()->where('client_type', 'new_client')->whereBetween('won_at', [$start, $end])->sum('deal_amount'), 2))->values()->toArray(),
+            'existing_revenue' => $team->map(fn($u) => round((float) DealClosureRequest::where(fn($q) => $q->where('sales_person_id', $u->id)->orWhere('closer_id', $u->id))->won()->where('client_type', 'existing_client')->whereBetween('won_at', [$start, $end])->sum('deal_amount'), 2))->values()->toArray(),
         ];
 
-        $closers = User::whereHas('role', fn($q) => $q->where('name', 'closer'))->where('status', 'active')->get();
-        $closerComp = [
-            'labels' => $closers->pluck('name')->values()->toArray(),
-            'deals' => $closers->map(fn($c) => DealClosureRequest::where('closer_id', $c->id)->where('status', 'admin_approved')->whereBetween('admin_reviewed_at', [$start, $end])->count())->values()->toArray(),
-            'revenue' => $closers->map(fn($c) => round((float)DealClosureRequest::where('closer_id', $c->id)->where('status', 'admin_approved')->whereBetween('admin_reviewed_at', [$start, $end])->sum('deal_amount'), 2))->values()->toArray(),
-        ];
+        // 5. Lead Source Breakdown
+        $sourceCounts = Lead::whereBetween('created_at', [$start, $end])
+            ->selectRaw("COALESCE(NULLIF(source_of_lead, ''), 'Manual / Other') as src, COUNT(*) as total")
+            ->groupBy('src')
+            ->orderByDesc('total')
+            ->pluck('total', 'src')
+            ->toArray();
 
         return [
             'revenue_trend' => [
                 'labels' => $months->pluck('label')->toArray(),
                 'revenue' => $months->pluck('revenue')->toArray(),
+                'new_client_revenue' => $months->pluck('new_client_revenue')->toArray(),
+                'existing_client_revenue' => $months->pluck('existing_client_revenue')->toArray(),
                 'deals' => $months->pluck('deals')->toArray(),
                 'meetings' => $months->pluck('meetings')->toArray(),
             ],
@@ -136,36 +157,59 @@ class PerformanceService
                 'no_show' => $weeks->pluck('no_show')->toArray(),
                 'cancelled' => $weeks->pluck('cancelled')->toArray(),
             ],
-            'booker_comparison' => $bookerComp,
-            'closer_comparison' => $closerComp,
+            'sales_team_comparison' => $teamComp,
+            'lead_sources' => [
+                'labels' => array_keys($sourceCounts),
+                'counts' => array_values($sourceCounts),
+            ],
         ];
     }
 
     /**
-     * Real database charts for Booker Dashboard
+     * Unified real database charts for a Sales Person Dashboard (Revenue split + Pipeline + Weekly Activity).
      */
-    public function getBookerChartData(User $booker): array
+    public function getSalesPersonChartData(User $salesPerson): array
     {
-        $weeks = collect();
-        $cursor = now()->subWeeks(7)->startOfWeek();
-        for ($i = 0; $i < 8; $i++) {
-            $ws = $cursor->copy()->startOfWeek();
-            $we = $cursor->copy()->endOfWeek();
+        $months = collect();
+        $cursor = now()->subMonths(5)->startOfMonth();
+        for ($i = 0; $i < 6; $i++) {
+            $ms = $cursor->copy()->startOfMonth();
+            $me = $cursor->copy()->endOfMonth();
 
-            $leads = Lead::where('assigned_booker_id', $booker->id)->whereBetween('created_at', [$ws, $we])->count();
-            $booked = Meeting::where('booked_by_id', $booker->id)->countsForBookerProgress()->whereBetween('created_at', [$ws, $we])->count();
-            $conv = $leads > 0 ? round(($booked / $leads) * 100, 1) : 0;
+            $newRev = (float) DealClosureRequest::where(fn($q) => $q->where('sales_person_id', $salesPerson->id)->orWhere('closer_id', $salesPerson->id))
+                ->won()
+                ->where('client_type', 'new_client')
+                ->whereBetween('won_at', [$ms, $me])
+                ->sum('deal_amount');
 
-            $weeks->push([
-                'label' => $ws->format('M d'),
-                'leads' => $leads,
-                'booked' => $booked,
-                'conversion' => $conv,
+            $existingRev = (float) DealClosureRequest::where(fn($q) => $q->where('sales_person_id', $salesPerson->id)->orWhere('closer_id', $salesPerson->id))
+                ->won()
+                ->where('client_type', 'existing_client')
+                ->whereBetween('won_at', [$ms, $me])
+                ->sum('deal_amount');
+
+            $deals = DealClosureRequest::where(fn($q) => $q->where('sales_person_id', $salesPerson->id)->orWhere('closer_id', $salesPerson->id))
+                ->won()
+                ->whereBetween('won_at', [$ms, $me])
+                ->count();
+
+            $meetings = Meeting::where(fn($q) => $q->where('sales_person_id', $salesPerson->id)->orWhere('booked_by_id', $salesPerson->id))
+                ->where('status', '!=', 'cancelled')
+                ->whereBetween('scheduled_start_utc', [$ms, $me])
+                ->count();
+
+            $months->push([
+                'label' => $ms->format('M Y'),
+                'revenue' => round($newRev + $existingRev, 2),
+                'new_client_revenue' => round($newRev, 2),
+                'existing_client_revenue' => round($existingRev, 2),
+                'deals' => $deals,
+                'meetings' => $meetings,
             ]);
-            $cursor->addWeek();
+            $cursor->addMonth();
         }
 
-        $statusGroups = Lead::where('assigned_booker_id', $booker->id)
+        $statusGroups = Lead::where(fn($q) => $q->where('assigned_sales_person_id', $salesPerson->id)->orWhere('assigned_booker_id', $salesPerson->id))
             ->selectRaw('status, COUNT(*) as total')
             ->groupBy('status')
             ->pluck('total', 'status')
@@ -175,11 +219,13 @@ class PerformanceService
         $statusCounts = array_values($statusGroups);
 
         return [
-            'weekly_trend' => [
-                'labels' => $weeks->pluck('label')->toArray(),
-                'leads' => $weeks->pluck('leads')->toArray(),
-                'booked' => $weeks->pluck('booked')->toArray(),
-                'conversion' => $weeks->pluck('conversion')->toArray(),
+            'monthly_trend' => [
+                'labels' => $months->pluck('label')->toArray(),
+                'revenue' => $months->pluck('revenue')->toArray(),
+                'new_client_revenue' => $months->pluck('new_client_revenue')->toArray(),
+                'existing_client_revenue' => $months->pluck('existing_client_revenue')->toArray(),
+                'deals' => $months->pluck('deals')->toArray(),
+                'meetings' => $months->pluck('meetings')->toArray(),
             ],
             'lead_status' => [
                 'labels' => $statusLabels,
@@ -189,74 +235,20 @@ class PerformanceService
     }
 
     /**
-     * Real database charts for Closer Dashboard
+     * Backward compatible aliases.
      */
-    public function getCloserChartData(User $closer): array
+    public function getBookerChartData(User $user): array
     {
-        $months = collect();
-        $cursor = now()->subMonths(5)->startOfMonth();
-        for ($i = 0; $i < 6; $i++) {
-            $ms = $cursor->copy()->startOfMonth();
-            $me = $cursor->copy()->endOfMonth();
+        return $this->getSalesPersonChartData($user);
+    }
 
-            $rev = (float) DealClosureRequest::where('closer_id', $closer->id)
-                ->where('status', 'admin_approved')
-                ->whereBetween('admin_reviewed_at', [$ms, $me])
-                ->sum('deal_amount');
-            $deals = DealClosureRequest::where('closer_id', $closer->id)
-                ->where('status', 'admin_approved')
-                ->whereBetween('admin_reviewed_at', [$ms, $me])
-                ->count();
-            $meetings = Meeting::where('closer_id', $closer->id)
-                ->where('status', '!=', 'cancelled')
-                ->whereBetween('scheduled_start_utc', [$ms, $me])
-                ->count();
-
-            $months->push([
-                'label' => $ms->format('M Y'),
-                'revenue' => round($rev, 2),
-                'deals' => $deals,
-                'meetings' => $meetings,
-            ]);
-            $cursor->addMonth();
-        }
-
-        $pipelineStages = [
-            'meeting_scheduled' => 'Scheduled',
-            'interested' => 'Interested',
-            'follow_up_required' => 'Follow-up',
-            'demo_requested' => 'Demo Req',
-            'demo_scheduled' => 'Demo Sched',
-            'proposal_sent' => 'Proposal Sent',
-            'negotiation' => 'Negotiation',
-            'closure_pending' => 'Closure Pending',
-            'deal_won' => 'Won',
-        ];
-
-        $pLabels = [];
-        $pCounts = [];
-        foreach ($pipelineStages as $key => $label) {
-            $cnt = Lead::where('assigned_closer_id', $closer->id)->where('status', $key)->count();
-            $pLabels[] = $label;
-            $pCounts[] = $cnt;
-        }
-
-        return [
-            'monthly_trend' => [
-                'labels' => $months->pluck('label')->toArray(),
-                'revenue' => $months->pluck('revenue')->toArray(),
-                'deals' => $months->pluck('deals')->toArray(),
-                'meetings' => $months->pluck('meetings')->toArray(),
-            ],
-            'pipeline_funnel' => [
-                'labels' => $pLabels,
-                'counts' => $pCounts,
-            ],
-        ];
+    public function getCloserChartData(User $user): array
+    {
+        return $this->getSalesPersonChartData($user);
     }
 
     /**
-     * Comprehensive My Performance analytics with Current vs Previous period growth comparison
+     * Comprehensive My Performance analytics with Current vs Previous period growth + New vs Existing Revenue split.
      */
     public function getUserPerformanceReport(User $user, string $period = 'current_month', ?string $customStart = null, ?string $customEnd = null): array
     {
@@ -306,7 +298,6 @@ class PerformanceService
         $currentStats = $this->computePeriodSnapshot($user, $start, $end);
         $previousStats = $this->computePeriodSnapshot($user, $prevStart, $prevEnd);
 
-        // Compute growth % deltas cleanly
         $growth = [];
         foreach ($currentStats as $key => $val) {
             $prev = $previousStats[$key] ?? 0;
@@ -317,12 +308,12 @@ class PerformanceService
             }
         }
 
-        // Daily activity trend within selected period (capped cleanly into <= 14 buckets)
+        // Daily activity trend
         $trendLabels = [];
         $trendPrimary = [];
         $trendSecondary = [];
-        $totalDays = max(1, (int)$start->diffInDays($end) + 1);
-        $stepDays = $totalDays > 14 ? (int)ceil($totalDays / 10) : 1;
+        $totalDays = max(1, (int) $start->diffInDays($end) + 1);
+        $stepDays = $totalDays > 14 ? (int) ceil($totalDays / 10) : 1;
         $cursor = $start->copy();
 
         while ($cursor->lte($end)) {
@@ -332,38 +323,25 @@ class PerformanceService
                 $bucketEnd = $end->copy();
             }
 
-            $trendLabels[] = $stepDays > 1
-                ? $bucketStart->format('M d')
-                : $bucketStart->format('D d');
+            $trendLabels[] = $stepDays > 1 ? $bucketStart->format('M d') : $bucketStart->format('D d');
 
-            if ($user->isCloser()) {
-                $trendPrimary[] = round((float)DealClosureRequest::where('closer_id', $user->id)
-                    ->where('status', 'admin_approved')
-                    ->whereBetween('admin_reviewed_at', [$bucketStart, $bucketEnd])
-                    ->sum('deal_amount'), 2);
-                $trendSecondary[] = Meeting::where('closer_id', $user->id)
-                    ->where('status', '!=', 'cancelled')
-                    ->whereBetween('scheduled_start_utc', [$bucketStart, $bucketEnd])
-                    ->count();
-            } else {
-                $trendPrimary[] = Meeting::where('booked_by_id', $user->id)
-                    ->countsForBookerProgress()
-                    ->whereBetween('created_at', [$bucketStart, $bucketEnd])
-                    ->count();
-                $trendSecondary[] = Lead::where('assigned_booker_id', $user->id)
-                    ->whereBetween('created_at', [$bucketStart, $bucketEnd])
-                    ->count();
-            }
+            $trendPrimary[] = round((float) DealClosureRequest::where(fn($q) => $q->where('sales_person_id', $user->id)->orWhere('closer_id', $user->id))
+                ->won()
+                ->whereBetween('won_at', [$bucketStart, $bucketEnd])
+                ->sum('deal_amount'), 2);
+
+            $trendSecondary[] = Meeting::where(fn($q) => $q->where('sales_person_id', $user->id)->orWhere('booked_by_id', $user->id))
+                ->where('status', '!=', 'cancelled')
+                ->whereBetween('created_at', [$bucketStart, $bucketEnd])
+                ->count();
 
             $cursor->addDays($stepDays);
         }
 
-        // Targets (active & missed)
         $allUserTargets = $this->targetService->getTargetsForUser($user, false);
         $activeTargets = $allUserTargets->filter(fn($t) => $t->status === 'active' && !$t->progress['is_missed']);
         $missedTargets = $allUserTargets->filter(fn($t) => $t->progress['is_missed']);
 
-        // Recent verified activity history
         $recentActivities = ContactActivity::with('lead')
             ->where('user_id', $user->id)
             ->whereBetween('contact_date', [$start, $end])
@@ -397,53 +375,24 @@ class PerformanceService
 
     protected function computePeriodSnapshot(User $user, Carbon $start, Carbon $end): array
     {
-        if ($user->isCloser()) {
-            $meetingsAttended = Meeting::where('closer_id', $user->id)
-                ->where('status', '!=', 'cancelled')
-                ->whereBetween('scheduled_start_utc', [$start, $end])
-                ->whereHas('attendance', fn($q) => $q->where('overall_status', 'meeting_held')->orWhere('closer_attended', true))
-                ->count();
-
-            $followUps = Meeting::where('closer_id', $user->id)
-                ->where('is_first_meeting', false)
-                ->where('status', '!=', 'cancelled')
-                ->whereBetween('created_at', [$start, $end])
-                ->count();
-
-            $dealsWon = DealClosureRequest::where('closer_id', $user->id)
-                ->where('status', 'admin_approved')
-                ->whereBetween('admin_reviewed_at', [$start, $end])
-                ->count();
-
-            $approvedValue = round((float)DealClosureRequest::where('closer_id', $user->id)
-                ->where('status', 'admin_approved')
-                ->whereBetween('admin_reviewed_at', [$start, $end])
-                ->sum('deal_amount'), 2);
-
-            $conversion = $meetingsAttended > 0 ? round(($dealsWon / $meetingsAttended) * 100, 1) : 0.0;
-
-            return [
-                'meetings_attended' => $meetingsAttended,
-                'followup_meetings' => $followUps,
-                'deals_won' => $dealsWon,
-                'approved_deal_value' => $approvedValue,
-                'conversion_rate' => $conversion,
-            ];
-        }
-
-        // Booker (or Admin viewing own activity)
-        $leads = Lead::where('assigned_booker_id', $user->id)
+        $leads = Lead::where(fn($q) => $q->where('assigned_sales_person_id', $user->id)->orWhere('assigned_booker_id', $user->id))
             ->whereBetween('created_at', [$start, $end])
             ->count();
 
-        $contacted = Lead::where('assigned_booker_id', $user->id)
+        $contacted = Lead::where(fn($q) => $q->where('assigned_sales_person_id', $user->id)->orWhere('assigned_booker_id', $user->id))
             ->whereNotNull('last_contact_date')
             ->whereBetween('last_contact_date', [$start, $end])
             ->count();
 
-        $meetingsBooked = Meeting::where('booked_by_id', $user->id)
-            ->countsForBookerProgress()
+        $meetingsBooked = Meeting::where(fn($q) => $q->where('sales_person_id', $user->id)->orWhere('booked_by_id', $user->id))
+            ->where('status', '!=', 'cancelled')
             ->whereBetween('created_at', [$start, $end])
+            ->count();
+
+        $meetingsAttended = Meeting::where(fn($q) => $q->where('sales_person_id', $user->id)->orWhere('closer_id', $user->id))
+            ->where('status', '!=', 'cancelled')
+            ->whereBetween('scheduled_start_utc', [$start, $end])
+            ->whereHas('attendance', fn($q) => $q->where('overall_status', 'meeting_held')->orWhere('closer_attended', true))
             ->count();
 
         $followUpsDone = FollowUp::where('assigned_to', $user->id)
@@ -451,13 +400,31 @@ class PerformanceService
             ->whereBetween('completed_at', [$start, $end])
             ->count();
 
+        $wonQuery = DealClosureRequest::where(fn($q) => $q->where('sales_person_id', $user->id)->orWhere('closer_id', $user->id))
+            ->won()
+            ->whereBetween('won_at', [$start, $end]);
+
+        $dealsWon = (clone $wonQuery)->count();
+        $newClientDeals = (clone $wonQuery)->where('client_type', 'new_client')->count();
+        $existingClientDeals = (clone $wonQuery)->where('client_type', 'existing_client')->count();
+        $totalRevenue = round((float) (clone $wonQuery)->sum('deal_amount'), 2);
+        $newClientRevenue = round((float) (clone $wonQuery)->where('client_type', 'new_client')->sum('deal_amount'), 2);
+        $existingClientRevenue = round((float) (clone $wonQuery)->where('client_type', 'existing_client')->sum('deal_amount'), 2);
+
         $conversion = $leads > 0 ? round(($meetingsBooked / $leads) * 100, 1) : 0.0;
 
         return [
             'leads_added' => $leads,
             'leads_contacted' => $contacted,
             'meetings_booked' => $meetingsBooked,
+            'meetings_attended' => $meetingsAttended,
             'followups_completed' => $followUpsDone,
+            'deals_won' => $dealsWon,
+            'new_client_deals' => $newClientDeals,
+            'existing_client_deals' => $existingClientDeals,
+            'approved_deal_value' => $totalRevenue,
+            'new_client_revenue' => $newClientRevenue,
+            'existing_client_revenue' => $existingClientRevenue,
             'conversion_rate' => $conversion,
         ];
     }

@@ -12,23 +12,21 @@ class RoleSeeder extends Seeder
         $roles = [
             [
                 'name' => 'admin',
-                'display_name' => 'Admin / Sales Head',
-                'description' => 'Complete CRM control, user management, closer schedules, meeting oversight, deal approval, global DNC control, and system reports.'
+                'display_name' => 'Sales Head',
+                'description' => 'Complete governance of SalesCRM ArtxPro: lead pool & ad distribution, mandatory meeting attendance, team targets, client project oversight, integrations (Zoom, Google Calendar, Slack, WhatsApp), settings, and audit logs.',
             ],
             [
-                'name' => 'booker',
-                'display_name' => 'Meeting Booker / Sales Person',
-                'description' => 'Lead generation, CSV imports, client outreach, first meeting bookings with available closers, and rescheduling requests.'
-            ],
-            [
-                'name' => 'closer',
-                'display_name' => 'Closer',
-                'description' => 'Meeting attendance, outcome recording, follow-up scheduling, sales pipeline management, and deal closure submissions.'
+                'name' => 'sales_person',
+                'display_name' => 'Sales Person',
+                'description' => 'End-to-end sales & client management: lead entry, CSV/Excel imports, Calling Board, WhatsApp inbox, online & physical meetings, pipeline, deal closures with payment receipts, owned client projects, and automated daily EOD reports.',
             ],
         ];
 
         foreach ($roles as $role) {
-            Role::firstOrCreate(['name' => $role['name']], $role);
+            Role::updateOrCreate(['name' => $role['name']], $role);
         }
+
+        // Remove legacy booker/closer roles if no users reference them
+        Role::whereIn('name', ['booker', 'closer'])->whereDoesntHave('users')->delete();
     }
 }

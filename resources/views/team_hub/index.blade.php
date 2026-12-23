@@ -7,60 +7,35 @@
 @section('content')
 <div class="space-y-6 animate-fade-up">
     <!-- Weekly & Monthly Spotlights Banner -->
-    <div class="grid grid-cols-1 md:grid-cols-3 gap-5">
-        <!-- Weekly Top Booker -->
-        <div class="crm-card gam-spotlight-dark p-5 bg-gradient-to-br from-[#0F1A38] to-[#134E4A] text-white border-0">
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
+        <!-- Weekly Top Sales Person -->
+        <div class="crm-card p-5 bg-gradient-to-br from-[#0F1A38] to-[#134E4A] text-white border-0">
             <div class="flex items-center justify-between">
-                <span class="text-[11px] font-bold uppercase tracking-widest text-teal-300">Weekly Top Booker</span>
-                <i data-lucide="calendar-check" class="w-5 h-5 text-teal-300"></i>
-            </div>
-            @if($topBooker)
-                <div class="flex items-center gap-3 mt-4">
-                    <x-avatar :user="$topBooker['user']" size="lg" ring />
-                    <div class="min-w-0">
-                        <div class="font-display font-bold text-lg truncate">{{ $topBooker['name'] }}</div>
-                        <div class="text-xs text-teal-100/90">{{ $topBooker['primary_metric_label'] }}: <strong>{{ $topBooker['primary_metric_value'] }}</strong> · Score {{ $topBooker['performance_score'] }}</div>
-                    </div>
-                </div>
-            @else
-                <p class="text-xs text-teal-100/80 mt-4">Booker standings update automatically as meetings are booked.</p>
-            @endif
-        </div>
-
-        <!-- Weekly Top Closer -->
-        <div class="crm-card gam-spotlight-dark p-5 bg-gradient-to-br from-[#0F1A38] to-[#3B267D] text-white border-0">
-            <div class="flex items-center justify-between">
-                <span class="text-[11px] font-bold uppercase tracking-widest text-purple-300">Weekly Top Closer</span>
+                <span class="text-[11px] font-bold uppercase tracking-widest text-teal-300">Weekly Top Sales Person</span>
                 <i data-lucide="trophy" class="w-5 h-5 text-amber-300"></i>
             </div>
-            @if($topCloser)
+            @if($topWeeklySalesPerson)
                 <div class="flex items-center gap-3 mt-4">
-                    <x-avatar :user="$topCloser['user']" size="lg" ring />
+                    <x-avatar :user="$topWeeklySalesPerson['user']" size="lg" ring />
                     <div class="min-w-0">
-                        <div class="font-display font-bold text-lg truncate">{{ $topCloser['name'] }}</div>
-                        <div class="text-xs text-purple-100/90">{{ $topCloser['primary_metric_label'] }}: <strong>{{ $topCloser['primary_metric_value'] }}</strong> · Score {{ $topCloser['performance_score'] }}</div>
+                        <div class="font-display font-bold text-lg truncate">{{ $topWeeklySalesPerson['name'] }}</div>
+                        <div class="text-xs text-teal-100/90">{{ $topWeeklySalesPerson['primary_metric_label'] }}: <strong>{{ $topWeeklySalesPerson['primary_metric_value'] }}</strong></div>
                     </div>
                 </div>
             @else
-                <p class="text-xs text-purple-100/80 mt-4">Closer standings update automatically when deals are approved.</p>
+                <p class="text-xs text-teal-100/80 mt-4">Standings update automatically as deals &amp; meetings close.</p>
             @endif
         </div>
 
-        <!-- Monthly Hall of Fame -->
-        <div class="crm-card gam-spotlight-dark p-5 bg-gradient-to-br from-[#172554] to-[#2748D6] text-white border-0">
+        <!-- Monthly Champion -->
+        <div class="crm-card p-5 bg-gradient-to-br from-[#172554] to-[#2748D6] text-white border-0">
             <div class="flex items-center justify-between">
-                <span class="text-[11px] font-bold uppercase tracking-widest text-amber-300">Monthly Winners</span>
+                <span class="text-[11px] font-bold uppercase tracking-widest text-amber-300">Monthly Champion</span>
                 <i data-lucide="crown" class="w-5 h-5 text-amber-300"></i>
             </div>
-            <div class="mt-3 space-y-2 text-xs">
-                <div class="flex items-center justify-between p-2 rounded-lg bg-white/10">
-                    <span class="text-blue-100">Top Booker</span>
-                    <strong class="truncate ml-2">{{ $monthlyBookerWinner?->user?->clean_name ?? 'In Progress' }}</strong>
-                </div>
-                <div class="flex items-center justify-between p-2 rounded-lg bg-white/10">
-                    <span class="text-blue-100">Top Closer</span>
-                    <strong class="truncate ml-2">{{ $monthlyCloserWinner?->user?->clean_name ?? 'In Progress' }}</strong>
-                </div>
+            <div class="mt-4 flex items-center justify-between p-3 rounded-xl bg-white/10 text-xs">
+                <span class="text-blue-100">Latest Official Champion</span>
+                <strong class="truncate ml-2 text-sm">{{ $monthlyChampion?->user?->clean_name ?? 'In Progress' }}</strong>
             </div>
         </div>
     </div>
@@ -205,7 +180,7 @@
                                     <div class="text-[10px]" style="color: var(--text-muted);">{{ $entry['role'] }}</div>
                                 </div>
                             </div>
-                            <span class="font-display font-bold text-xs text-[#365CF5]">{{ $entry['performance_score'] }} pts</span>
+                            <span class="font-display font-bold text-xs text-[#365CF5]">{{ $entry['primary_metric_value'] }}</span>
                         </div>
                     @empty
                         <p class="text-xs text-center py-4" style="color: var(--text-muted);">No leaderboard activity yet.</p>
@@ -229,7 +204,7 @@
                             </div>
                             <div class="min-w-0 flex-1">
                                 <div class="text-xs font-semibold truncate">{{ $ua->user?->clean_name }} unlocked <span class="text-purple-600 dark:text-purple-400">{{ $ua->achievement?->title }}</span></div>
-                                <div class="text-[10px]" style="color: var(--text-muted);">{{ $ua->unlocked_at->diffForHumans() }} · +{{ $ua->achievement?->points }} pts</div>
+                                <div class="text-[10px]" style="color: var(--text-muted);">{{ $ua->unlocked_at->diffForHumans() }}</div>
                             </div>
                         </div>
                     @empty

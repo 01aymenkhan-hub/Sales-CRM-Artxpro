@@ -2,7 +2,7 @@
 
 @section('title', 'Sales Pipeline')
 @section('header_title', 'Visual Sales Pipeline')
-@section('header_subtitle', 'Track active deals across Kanban & Table views — Deal Won requires Admin closure approval')
+@section('header_subtitle', 'Track active deals across Kanban & Table views — Deal Won requires Client Payment Receipt')
 
 @section('content')
 <div class="space-y-6 animate-fade-up">
@@ -24,19 +24,18 @@
         <form method="GET" action="{{ route('pipeline.index') }}" class="flex flex-wrap items-center gap-2">
             <input type="hidden" name="view" value="{{ $viewMode }}">
             @if(auth()->user()->isAdmin())
-                <select name="closer_id" onchange="this.form.submit()" class="crm-select !w-auto text-xs py-1.5">
-                    <option value="">All Closers</option>
-                    @foreach($closers as $c)
-                        <option value="{{ $c->id }}" {{ request('closer_id') == $c->id ? 'selected' : '' }}>{{ $c->clean_name }}</option>
-                    @endforeach
-                </select>
-                <select name="booker_id" onchange="this.form.submit()" class="crm-select !w-auto text-xs py-1.5">
-                    <option value="">All Bookers</option>
-                    @foreach($bookers as $b)
-                        <option value="{{ $b->id }}" {{ request('booker_id') == $b->id ? 'selected' : '' }}>{{ $b->clean_name }}</option>
+                <select name="sales_person_id" onchange="this.form.submit()" class="crm-select !w-auto text-xs py-1.5">
+                    <option value="">All Sales Persons</option>
+                    @foreach($salesPersons as $sp)
+                        <option value="{{ $sp->id }}" {{ request('sales_person_id') == $sp->id ? 'selected' : '' }}>{{ $sp->clean_name }}</option>
                     @endforeach
                 </select>
             @endif
+            <select name="client_type" onchange="this.form.submit()" class="crm-select !w-auto text-xs py-1.5">
+                <option value="">New &amp; Existing Clients</option>
+                <option value="new_client" {{ request('client_type') === 'new_client' ? 'selected' : '' }}>New Client</option>
+                <option value="existing_client" {{ request('client_type') === 'existing_client' ? 'selected' : '' }}>Existing Client Upsell</option>
+            </select>
             <a href="{{ route('deals.create') }}" class="btn-purple w-full sm:w-auto justify-center text-xs py-2">
                 <i data-lucide="badge-dollar-sign" class="w-4 h-4"></i> Submit Deal Closure
             </a>
@@ -62,7 +61,7 @@
                                 </div>
                                 <div class="text-[11px]" style="color: var(--text-muted);">
                                     {{ $item->client_name ?: $item->phone }}
-                                    @if($item->assignedCloser) · Closer: {{ $item->assignedCloser->clean_name }} @endif
+                                    @if($item->assignedSalesPerson) · {{ $item->assignedSalesPerson->clean_name }} @endif
                                 </div>
 
                                 <form method="POST" action="{{ route('pipeline.update_stage', $item->id) }}">
@@ -90,8 +89,8 @@
                     <thead>
                         <tr>
                             <th>Client / Business</th>
-                            <th>Assigned Closer</th>
-                            <th>Booker</th>
+                            <th>Sales Person</th>
+                            <th>Client Type</th>
                             <th>Current Stage</th>
                             <th>Update Stage</th>
                             <th class="text-right">Action</th>
@@ -104,8 +103,8 @@
                                     <a href="{{ route('leads.show', $item->id) }}" class="font-display font-bold text-sm hover:text-[#365CF5]">{{ $item->business_name }}</a>
                                     <span class="block text-xs" style="color: var(--text-muted);">{{ $item->phone }}</span>
                                 </td>
-                                <td class="text-xs font-medium">@if($item->assignedCloser)<x-user-name :user="$item->assignedCloser" role="closer" size="xs" />@else — @endif</td>
-                                <td class="text-xs">@if($item->assignedBooker)<x-user-name :user="$item->assignedBooker" role="booker" size="xs" />@else — @endif</td>
+                                <td class="text-xs font-medium">{{ $item->assignedSalesPerson?->clean_name ?? 'Unassigned' }}</td>
+                                <td class="text-xs"><span class="crm-badge {{ $item->client_type === 'existing_client' ? 'badge-emerald' : 'badge-slate' }} text-[10px]">{{ $item->client_type === 'existing_client' ? 'Existing Client' : 'New Client' }}</span></td>
                                 <td><span class="crm-badge badge-blue">{{ ucwords(str_replace('_', ' ', $item->status)) }}</span></td>
                                 <td>
                                     <form method="POST" action="{{ route('pipeline.update_stage', $item->id) }}">

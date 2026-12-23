@@ -21,11 +21,6 @@ class GoogleCalendarService
             && !empty(trim((string) config('services.google.client_secret')));
     }
 
-    /**
-     * Resolve the exact Google OAuth Redirect URI.
-     * Honors explicit HTTPS GOOGLE_REDIRECT_URI from .env (e.g., ngrok or production),
-     * or automatically adapts to an active ngrok HTTPS reverse proxy host.
-     */
     public function resolveRedirectUri(?Request $request = null): string
     {
         $configured = trim((string) config('services.google.redirect_uri', ''));
@@ -55,9 +50,6 @@ class GoogleCalendarService
         return $configured !== '' ? $configured : route('integrations.google.callback');
     }
 
-    /**
-     * Generate Google OAuth 2.0 authorization URL with offline refresh token & CSRF state
-     */
     public function getAuthUrl(?string $state = null, ?string $redirectUri = null): string
     {
         $clientId = trim((string) config('services.google.client_id'));
@@ -80,9 +72,6 @@ class GoogleCalendarService
         return 'https://accounts.google.com/o/oauth2/v2/auth?' . http_build_query($params);
     }
 
-    /**
-     * Handle OAuth callback code, preserve existing refresh token on reconnect, and store encrypted credentials per user
-     */
     public function handleCallback(string $code, User $user, ?string $redirectUri = null): bool
     {
         try {
@@ -116,7 +105,6 @@ class GoogleCalendarService
             $accessToken = (string) $data['access_token'];
             $expiresIn = (int) ($data['expires_in'] ?? 3600);
 
-            // Preserve existing refresh token if Google omits refresh_token on re-consent
             $existing = UserCalendarConnection::where('user_id', $user->id)
                 ->where('provider', 'google')
                 ->first();
@@ -124,7 +112,6 @@ class GoogleCalendarService
                 ? (string) $data['refresh_token']
                 : $existing?->refresh_token;
 
-            // Fetch user profile email
             $profileResponse = Http::timeout(15)->withToken($accessToken)->get('https://www.googleapis.com/oauth2/v2/userinfo');
             $googleEmail = ($profileResponse->successful() ? ($profileResponse->json('email') ?? null) : null) ?: $user->email;
 
@@ -163,9 +150,6 @@ class GoogleCalendarService
         }
     }
 
-    /**
-     * Refresh expired access token and handle revoked/invalid refresh tokens cleanly
-     */
     public function refreshAccessToken(UserCalendarConnection $conn): ?string
     {
         if (empty($conn->refresh_token)) {
@@ -177,12 +161,9 @@ class GoogleCalendarService
         }
 
         try {
-            $clientId = trim((string) config('services.google.client_id'));
-            $clientSecret = trim((string) config('services.google.client_secret'));
-
             $response = Http::timeout(20)->asForm()->post('https://oauth2.googleapis.com/token', [
-                'client_id' => $clientId,
-                'client_secret' => $clientSecret,
+                'client_id' => trim((string) config('services.google.client_id')),
+                'client_secret' => trim((string) config('services.google.client_secret')),
                 'refresh_token' => $conn->refresh_token,
                 'grant_type' => 'refresh_token',
             ]);
@@ -234,35 +215,35 @@ class GoogleCalendarService
     }
 
     /**
-     * Synchronize a meeting with Google Calendar for assigned Closer and Sales Head.
-     * Bookers use the built-in in-app CRM Calendar and are never synced to Google Calendar.
-     * When Sales Head fallback applies (closer_id is null), only the Sales Head is synced once.
+     * Synchronize a meeting (Online OR Physical) with Google Calendar for BOTH Sales Person and Sales Head.
      */
     public function syncMeeting(Meeting $meeting): bool
     {
-        $closer = $meeting->closer;
+        $meeting->loadMissing(['salesPerson', 'closer', 'salesHead', 'lead', 'invitees']);
+
+        $salesPerson = $meeting->salesPerson ?? $meeting->closer;
         $salesHead = $meeting->salesHead;
 
-        $closerConn = $closer?->calendarConnection;
-        $salesHeadConn = $salesHead?->calendarConnection;
+        $spConn = $salesPerson?->calendarConnection;
+        $headConn = $salesHead?->calendarConnection;
 
         $syncedAny = false;
         $errors = [];
 
-        // 1. Sync Closer Calendar Event (attendee) — only when a Closer is assigned and distinct from Sales Head
-        if ($closer && $closerConn && $closerConn->sync_status === 'connected') {
-            $eventId = $this->createOrUpdateEvent($closerConn, $meeting, 'attendee', $meeting->google_event_id_closer);
+        // 1. Sync Sales Person Calendar Event (when distinct from Sales Head)
+        if ($salesPerson && $spConn && $spConn->sync_status === 'connected' && (!$salesHead || $salesPerson->id !== $salesHead->id)) {
+            $eventId = $this->createOrUpdateEvent($spConn, $meeting, $meeting->google_event_id_closer);
             if ($eventId) {
                 $meeting->google_event_id_closer = $eventId;
                 $syncedAny = true;
             } else {
-                $errors[] = 'Failed to sync Closer calendar.';
+                $errors[] = 'Failed to sync Sales Person calendar.';
             }
         }
 
-        // 2. Sync Sales Head Calendar Event (attendee — included once even when sole internal attendee)
-        if ($salesHead && $salesHeadConn && $salesHeadConn->sync_status === 'connected' && (!$closer || $closer->id !== $salesHead->id)) {
-            $eventId = $this->createOrUpdateEvent($salesHeadConn, $meeting, 'attendee', $meeting->google_event_id_saleshead);
+        // 2. Sync Sales Head Calendar Event (mandatory attendee in all Day-Shift meetings)
+        if ($salesHead && $headConn && $headConn->sync_status === 'connected') {
+            $eventId = $this->createOrUpdateEvent($headConn, $meeting, $meeting->google_event_id_saleshead);
             if ($eventId) {
                 $meeting->google_event_id_saleshead = $eventId;
                 $syncedAny = true;
@@ -285,20 +266,16 @@ class GoogleCalendarService
             'service' => 'google_calendar',
             'event_name' => 'meeting_sync',
             'status' => empty($errors) ? 'success' : 'failure',
-            'payload' => ['meeting_id' => $meeting->id, 'synced_any' => $syncedAny],
+            'payload' => ['meeting_id' => $meeting->id, 'meeting_mode' => $meeting->meeting_mode, 'synced_any' => $syncedAny],
             'error_message' => empty($errors) ? null : implode(' ', $errors),
         ]);
 
         return empty($errors);
     }
 
-    /**
-     * Create or update calendar event on Google Calendar (with automatic 401 token refresh retry)
-     */
     protected function createOrUpdateEvent(
         UserCalendarConnection $conn,
         Meeting $meeting,
-        string $roleType,
         ?string $existingEventId = null
     ): ?string {
         $token = $conn->access_token;
@@ -310,23 +287,30 @@ class GoogleCalendarService
             return null;
         }
 
-        $assigneeLine = $meeting->assigned_to_sales_head || !$meeting->closer
-            ? 'Assigned To: Sales Head (' . ($meeting->salesHead?->name ?? 'Sales Head') . ')'
-            : 'Assigned Closer: ' . $meeting->closer->name . "\nSales Head: " . ($meeting->salesHead?->name ?? 'Sales Head');
+        $salesPerson = $meeting->salesPerson ?? $meeting->closer;
+        $modeLabel = $meeting->isPhysical() ? 'Physical Meeting' : 'Online Meeting';
 
-        $summary = $meeting->title;
+        $description = "SalesCRM ArtxPro — {$modeLabel}\n"
+            . "Company: " . ($meeting->lead?->business_name ?? 'Client') . "\n"
+            . "Contact: " . ($meeting->lead?->client_name ?? 'N/A') . " (" . ($meeting->lead?->phone ?? 'N/A') . ")\n"
+            . "Sales Person: " . ($salesPerson?->name ?? 'N/A') . "\n"
+            . "Sales Head: " . ($meeting->salesHead?->name ?? 'Sales Head') . "\n"
+            . "Agenda: " . ($meeting->agenda ?: 'Sales Consultation') . "\n";
 
-        $description = "Sales Meeting for " . $meeting->lead->business_name . "\n"
-            . "Agenda: " . $meeting->agenda . "\n"
-            . "Booked By: " . $meeting->bookedBy?->name . "\n"
-            . $assigneeLine . "\n";
-
-        if ($roleType !== 'booker_info' && $meeting->zoom_join_url) {
-            $description .= "Zoom Join URL: " . $meeting->zoom_join_url . "\n";
+        $location = null;
+        if ($meeting->isPhysical()) {
+            $location = trim($meeting->location_address . ($meeting->location_details ? ' (' . $meeting->location_details . ')' : ''));
+            $description .= "\nLocation: {$location}\n";
+            if ($meeting->effective_maps_url) {
+                $description .= "Google Maps: " . $meeting->effective_maps_url . "\n";
+            }
+        } elseif ($meeting->zoom_join_url) {
+            $location = $meeting->zoom_join_url;
+            $description .= "\nZoom Join URL: " . $meeting->zoom_join_url . "\n";
         }
 
         $payload = [
-            'summary' => $summary,
+            'summary' => '[' . ($meeting->isPhysical() ? 'Physical' : 'Online') . '] ' . $meeting->title,
             'description' => $description,
             'start' => [
                 'dateTime' => $meeting->scheduled_start_utc->toRfc3339String(),
@@ -338,22 +322,34 @@ class GoogleCalendarService
             ],
         ];
 
-        // Attendee event: deduplicate by lowercase email so Sales Head is strictly included ONCE
-        if ($roleType === 'attendee') {
-            $rawAttendees = array_filter([
-                $meeting->closer?->email ? ['email' => $meeting->closer->email, 'displayName' => $meeting->closer->name] : null,
-                $meeting->salesHead?->email ? ['email' => $meeting->salesHead->email, 'displayName' => $meeting->salesHead->name] : null,
-                $meeting->lead?->email ? ['email' => $meeting->lead->email, 'displayName' => $meeting->lead->client_name ?: $meeting->lead->business_name] : null,
-            ]);
-            $deduped = [];
-            foreach ($rawAttendees as $att) {
-                $key = strtolower(trim($att['email']));
-                if ($key !== '' && !isset($deduped[$key])) {
-                    $deduped[$key] = $att;
-                }
-            }
-            $payload['attendees'] = array_values($deduped);
+        if ($location) {
+            $payload['location'] = $location;
         }
+
+        // Deduplicate all attendees: Sales Person, Sales Head, Client, and External Invited Members
+        $rawAttendees = array_filter([
+            $salesPerson?->email ? ['email' => $salesPerson->email, 'displayName' => $salesPerson->name] : null,
+            $meeting->salesHead?->email ? ['email' => $meeting->salesHead->email, 'displayName' => $meeting->salesHead->name] : null,
+            $meeting->lead?->email ? ['email' => $meeting->lead->email, 'displayName' => $meeting->lead->client_name ?: $meeting->lead->business_name] : null,
+        ]);
+
+        foreach ($meeting->invitees as $invitee) {
+            if (!empty($invitee->email)) {
+                $rawAttendees[] = [
+                    'email' => $invitee->email,
+                    'displayName' => $invitee->name ?: $invitee->email,
+                ];
+            }
+        }
+
+        $deduped = [];
+        foreach ($rawAttendees as $att) {
+            $key = strtolower(trim($att['email']));
+            if ($key !== '' && !isset($deduped[$key])) {
+                $deduped[$key] = $att;
+            }
+        }
+        $payload['attendees'] = array_values($deduped);
 
         $calendarId = urlencode($conn->calendar_id ?: 'primary');
         $url = $existingEventId
@@ -365,7 +361,6 @@ class GoogleCalendarService
                 ? Http::timeout(20)->withToken($token)->patch($url, $payload)
                 : Http::timeout(20)->withToken($token)->post($url, $payload);
 
-            // If token was unexpectedly invalidated early (401), refresh once and retry
             if ($response->status() === 401) {
                 $newToken = $this->refreshAccessToken($conn);
                 if ($newToken) {

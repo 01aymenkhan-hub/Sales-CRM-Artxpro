@@ -6,6 +6,7 @@ use App\Models\Role;
 use App\Models\User;
 use App\Models\UserScheduleOverride;
 use App\Models\UserWorkingSchedule;
+use App\Models\WhatsAppAccount;
 use App\Services\AuditService;
 use App\Services\NotificationService;
 use Illuminate\Http\RedirectResponse;
@@ -21,6 +22,7 @@ class UserManagementController extends Controller
     public function __construct(
         protected NotificationService $notificationService
     ) {}
+
     public function index(Request $request): View
     {
         $query = User::with('role');
@@ -43,14 +45,14 @@ class UserManagementController extends Controller
         }
 
         $users = $query->orderBy('name')->paginate(15)->withQueryString();
-        $roles = Role::all();
+        $roles = Role::whereIn('name', ['admin', 'sales_person'])->orderBy('id')->get();
 
         return view('users.index', compact('users', 'roles'));
     }
 
     public function create(): View
     {
-        $roles = Role::whereIn('name', ['booker', 'closer'])->get();
+        $roles = Role::whereIn('name', ['sales_person', 'admin'])->orderByDesc('name')->get();
         $timezones = \DateTimeZone::listIdentifiers();
         return view('users.create', compact('roles', 'timezones'));
     }
@@ -67,6 +69,11 @@ class UserManagementController extends Controller
             'password' => ['required', 'string', 'min:8', 'confirmed'],
         ]);
 
+        $role = Role::findOrFail($validated['role_id']);
+        if (!in_array($role->name, ['admin', 'sales_person'], true)) {
+            return back()->withInput()->withErrors(['role_id' => 'Invalid role selected. Choose Sales Person or Sales Head.']);
+        }
+
         $actor = Auth::user();
 
         $newUser = DB::transaction(function () use ($validated, $actor) {
@@ -78,13 +85,24 @@ class UserManagementController extends Controller
                 'country' => $validated['country'],
                 'timezone' => $validated['timezone'],
                 'status' => 'active',
+                'theme_preference' => 'light',
                 'password' => Hash::make($validated['password']),
             ]);
 
-            // Initialize default standard working schedule (Mon-Fri 09:00 - 17:00, lunch 13:00 - 14:00) for Closers & Meeting Bookers
-            if ($user->hasWorkingSchedule()) {
-                UserWorkingSchedule::initializeDefaultsForUser($user);
-            }
+            UserWorkingSchedule::initializeDefaultsForUser($user);
+
+            // Provision ready-to-connect WhatsApp account profile for this team member
+            WhatsAppAccount::firstOrCreate(
+                ['user_id' => $user->id],
+                [
+                    'display_name' => 'ArtxPro — ' . $user->name,
+                    'phone_number' => $user->phone,
+                    'mode' => config('services.whatsapp.mode', 'sandbox'),
+                    'coexistence_enabled' => true,
+                    'status' => 'connected',
+                    'last_synced_at' => now(),
+                ]
+            );
 
             AuditService::log('user_created', $user, null, [
                 'name' => $user->name,
@@ -102,10 +120,10 @@ class UserManagementController extends Controller
 
     public function edit(User $user): View
     {
-        $roles = Role::whereIn('name', ['booker', 'closer'])->get();
+        $roles = Role::whereIn('name', ['sales_person', 'admin'])->orderByDesc('name')->get();
         $timezones = \DateTimeZone::listIdentifiers();
-        $schedules = $user->hasWorkingSchedule() ? UserWorkingSchedule::resolvedWeekForUser($user) : collect();
-        $overrides = $user->hasWorkingSchedule() ? $user->scheduleOverrides()->orderBy('date', 'desc')->get() : collect();
+        $schedules = UserWorkingSchedule::resolvedWeekForUser($user);
+        $overrides = $user->scheduleOverrides()->orderBy('date', 'desc')->get();
 
         return view('users.edit', compact('user', 'roles', 'timezones', 'schedules', 'overrides'));
     }
@@ -124,7 +142,7 @@ class UserManagementController extends Controller
 
         if ($user->id === Auth::id() && $validated['status'] !== 'active') {
             return back()->withInput()->withErrors([
-                'status' => 'You cannot deactivate your own Admin account.',
+                'status' => 'You cannot deactivate your own Sales Head account.',
             ]);
         }
 
@@ -148,7 +166,6 @@ class UserManagementController extends Controller
 
         $user->save();
 
-        // Immediately terminate active sessions and mobile push tokens when an account is deactivated or password is reset
         if ($shouldRevokeSessions) {
             $user->mobilePushTokens()->delete();
 
@@ -164,15 +181,8 @@ class UserManagementController extends Controller
         return redirect()->route('users.index')->with('success', 'User profile updated successfully.');
     }
 
-    /**
-     * Update Closer or Meeting Booker working days, hours, and break times
-     */
     public function updateSchedules(Request $request, User $user): RedirectResponse
     {
-        if (!$user->hasWorkingSchedule()) {
-            abort(400, 'Schedules can only be configured for Closers and Meeting Bookers.');
-        }
-
         $validated = $request->validate([
             'schedules' => ['required', 'array'],
             'schedules.*.day_of_week' => ['required', 'integer', 'between:0,6'],
@@ -186,26 +196,19 @@ class UserManagementController extends Controller
         UserWorkingSchedule::syncWeekForUser($user, $validated['schedules']);
 
         AuditService::log(
-            $user->isBooker() ? 'booker_schedule_updated' : 'closer_schedule_updated',
+            'user_schedule_updated',
             $user,
             null,
             ['name' => $user->name, 'role' => $user->role?->name],
             Auth::user()
         );
 
-        $roleLabel = $user->isBooker() ? 'Meeting Booker' : 'Closer';
+        $roleLabel = $user->isAdmin() ? 'Sales Head' : 'Sales Person';
         return back()->with('success', "{$roleLabel} working schedule updated successfully.");
     }
 
-    /**
-     * Add a schedule override or holiday for a Closer or Meeting Booker
-     */
     public function storeOverride(Request $request, User $user): RedirectResponse
     {
-        if (!$user->hasWorkingSchedule()) {
-            abort(400, 'Schedule overrides can only be configured for Closers and Meeting Bookers.');
-        }
-
         $validated = $request->validate([
             'date' => ['required', 'date_format:Y-m-d'],
             'is_available' => ['required', 'boolean'],
@@ -224,18 +227,11 @@ class UserManagementController extends Controller
             ]
         );
 
-        AuditService::log(
-            $user->isBooker() ? 'booker_override_created' : 'closer_override_created',
-            $user,
-            null,
-            [
-                'name' => $user->name,
-                'role' => $user->role?->name,
-                'date' => $validated['date'],
-                'available' => $validated['is_available'],
-            ],
-            Auth::user()
-        );
+        AuditService::log('user_override_created', $user, null, [
+            'name' => $user->name,
+            'date' => $validated['date'],
+            'available' => $validated['is_available'],
+        ], Auth::user());
 
         return back()->with('success', 'Schedule override/holiday recorded.');
     }
@@ -246,16 +242,10 @@ class UserManagementController extends Controller
             abort(404);
         }
 
-        AuditService::log(
-            $user->isBooker() ? 'booker_override_deleted' : 'closer_override_deleted',
-            $user,
-            [
-                'override_id' => $override->id,
-                'date' => $override->date?->toDateString(),
-            ],
-            null,
-            Auth::user()
-        );
+        AuditService::log('user_override_deleted', $user, [
+            'override_id' => $override->id,
+            'date' => $override->date?->toDateString(),
+        ], null, Auth::user());
 
         $override->delete();
         return back()->with('success', 'Override removed.');

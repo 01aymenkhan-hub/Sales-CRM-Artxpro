@@ -5,12 +5,15 @@ namespace App\Http\Controllers;
 use App\Models\Lead;
 use App\Models\LeadImportBatch;
 use App\Models\LeadImportRow;
+use App\Models\Service;
 use App\Models\User;
 use App\Services\AlreadyClientService;
 use App\Services\AuditService;
 use App\Services\DncService;
+use App\Services\LeadDistributionService;
 use App\Services\LeadOwnershipService;
 use App\Services\NormalizationService;
+use App\Services\NotificationService;
 use App\Services\NotInterestedService;
 use App\Services\SpreadsheetImportService;
 use Illuminate\Http\RedirectResponse;
@@ -28,7 +31,9 @@ class LeadImportController extends Controller
         protected AlreadyClientService $alreadyClientService,
         protected NotInterestedService $notInterestedService,
         protected LeadOwnershipService $ownershipService,
-        protected SpreadsheetImportService $spreadsheetService
+        protected SpreadsheetImportService $spreadsheetService,
+        protected LeadDistributionService $distributionService,
+        protected NotificationService $notificationService
     ) {}
 
     public function index(): View
@@ -41,15 +46,18 @@ class LeadImportController extends Controller
         }
 
         $batches = $query->paginate(12);
+        $salesPersons = $user->isAdmin()
+            ? User::whereHas('role', fn($q) => $q->where('name', 'sales_person'))->where('status', 'active')->orderBy('name')->get()
+            : collect();
+        $leadSources = Lead::LEAD_SOURCES;
 
-        return view('leads.import', compact('batches'));
+        return view('leads.import', compact('batches', 'salesPersons', 'leadSources'));
     }
 
     /**
-     * Direct 1-Click Import:
-     * Auto-recognizes supported headers (only Business Name & Phone Number required),
-     * saves Source of Lead & Source of Person on every lead, validates duplicates
-     * within the file and across existing primary + secondary numbers, and imports immediately.
+     * Direct 1-Click Day-Shift Import:
+     * Compulsory columns: Company Name, Contact Number, Lead Name
+     * Optional columns: Designation, Birthday, Email Address (+ Website, City, Area, Country, Industry, Source, Service, Notes)
      */
     public function directImport(Request $request): RedirectResponse
     {
@@ -58,15 +66,15 @@ class LeadImportController extends Controller
 
         $validated = $request->validate([
             $fileKey => ['required', 'file', 'max:15360'],
-            'source_of_lead' => ['required', 'string', 'in:' . implode(',', Lead::SOURCE_OF_LEAD_OPTIONS)],
-            'source_of_person' => ['required', 'string', 'in:' . implode(',', Lead::SOURCE_OF_PERSON_OPTIONS)],
+            'source_of_lead' => ['required', 'string', 'max:100'],
+            'source_of_person' => ['nullable', 'string', 'max:100'],
+            'assignment_mode' => ['nullable', 'in:self,pool,equal_split,specific'],
+            'assigned_user_ids' => ['nullable', 'array'],
+            'assigned_user_ids.*' => ['integer', 'exists:users,id'],
+            'specific_user_id' => ['nullable', 'integer', 'exists:users,id'],
         ], [
             "{$fileKey}.required" => 'Please select a CSV, XLS, or XLSX spreadsheet file to import.',
-            "{$fileKey}.max" => 'Maximum allowed spreadsheet file size is 15 MB.',
-            'source_of_lead.required' => 'Please select a Source of Lead (Facebook, Instagram, Google, or LinkedIn).',
-            'source_of_lead.in' => 'Source of Lead must be one of: Facebook, Instagram, Google, LinkedIn.',
-            'source_of_person.required' => 'Please select a Source of Person (Myself, Sales Head, or Owner).',
-            'source_of_person.in' => 'Source of Person must be one of: Myself, Sales Head, Owner.',
+            'source_of_lead.required' => 'Please select the Source of Leads (e.g. Facebook Ads, Google Ads, CSV Import).',
         ]);
 
         $file = $request->file($fileKey);
@@ -86,7 +94,6 @@ class LeadImportController extends Controller
             $format = $this->spreadsheetService->detectFormat($fullPath, $originalName);
             $sheets = $this->spreadsheetService->getSheetNames($fullPath, $format);
 
-            // Auto-select the first worksheet that contains both required headers (Business Name + Phone Number)
             $selectedSheet = null;
             $parsed = null;
             $mapping = [];
@@ -96,7 +103,7 @@ class LeadImportController extends Controller
                 try {
                     $candidate = $this->spreadsheetService->parseSheet($fullPath, $format, $sheetName, null);
                     $candidateMapping = $this->spreadsheetService->autoDetectMapping($candidate['headers']);
-                    if (!empty($candidateMapping['col_business_name']) && !empty($candidateMapping['col_phone'])) {
+                    if (!empty($candidateMapping['col_business_name']) && !empty($candidateMapping['col_phone']) && !empty($candidateMapping['col_client_name'])) {
                         $selectedSheet = $sheetName;
                         $parsed = $candidate;
                         $mapping = $candidateMapping;
@@ -118,22 +125,43 @@ class LeadImportController extends Controller
                 throw new \InvalidArgumentException($firstParsedError ?: 'Unable to read any worksheet from the uploaded spreadsheet.');
             }
 
-            if (empty($mapping['col_business_name']) || empty($mapping['col_phone'])) {
-                $missingHeaders = [];
-                if (empty($mapping['col_business_name'])) {
-                    $missingHeaders[] = 'Business Name';
-                }
-                if (empty($mapping['col_phone'])) {
-                    $missingHeaders[] = 'Phone Number';
-                }
+            $missingHeaders = [];
+            if (empty($mapping['col_business_name'])) {
+                $missingHeaders[] = 'Company Name';
+            }
+            if (empty($mapping['col_phone'])) {
+                $missingHeaders[] = 'Contact Number';
+            }
+            if (empty($mapping['col_client_name'])) {
+                $missingHeaders[] = 'Lead Name';
+            }
+
+            if (!empty($missingHeaders)) {
                 throw new \InvalidArgumentException(
-                    'Could not automatically recognize required spreadsheet header(s): ' . implode(' and ', $missingHeaders)
-                    . '. Supported headers include "Business Name" and "Phone Number" / "Phone No.".'
+                    'Could not recognize compulsory Day-Shift header(s): ' . implode(', ', $missingHeaders)
+                    . '. Required columns are: Company Name, Contact Number, Lead Name.'
                 );
             }
         } catch (\Throwable $e) {
             Storage::delete($path);
             return back()->withInput()->withErrors([$fileKey => $e->getMessage()]);
+        }
+
+        $assignmentMode = $user->isAdmin()
+            ? ($validated['assignment_mode'] ?? 'pool')
+            : 'self';
+
+        $assignedUserIds = [];
+        if ($assignmentMode === 'equal_split') {
+            $assignedUserIds = array_map('intval', $validated['assigned_user_ids'] ?? []);
+            if (empty($assignedUserIds)) {
+                $assignedUserIds = User::whereHas('role', fn($q) => $q->where('name', 'sales_person'))
+                    ->where('status', 'active')
+                    ->pluck('id')
+                    ->all();
+            }
+        } elseif ($assignmentMode === 'specific' && !empty($validated['specific_user_id'])) {
+            $assignedUserIds = [(int) $validated['specific_user_id']];
         }
 
         $batch = $this->executeImport(
@@ -144,36 +172,29 @@ class LeadImportController extends Controller
             $format,
             $selectedSheet,
             $validated['source_of_lead'],
-            $validated['source_of_person']
+            ($validated['source_of_person'] ?? null) ?: ($user->isAdmin() ? 'Sales Head' : 'Myself'),
+            $assignmentMode,
+            $assignedUserIds
         );
 
         Storage::delete($path);
 
-        $invalidTotal = $batch->error_rows;
         return redirect()->route('leads.import.batch', $batch->id)
             ->with(
                 'success',
-                strtoupper($format) . " Import completed: {$batch->imported_rows} imported, {$batch->duplicate_rows} duplicate, {$invalidTotal} invalid"
-                . " (of {$batch->total_rows} rows · {$batch->source_of_lead} · {$batch->source_of_person})."
+                strtoupper($format) . " Import completed: {$batch->imported_rows} imported, {$batch->duplicate_rows} duplicate, {$batch->error_rows} invalid"
+                . " (of {$batch->total_rows} rows · Source: {$batch->source_of_lead})."
             );
     }
 
-    /**
-     * Legacy / Optional Multi-Sheet Preview Route (preserved for backward compatibility)
-     */
     public function preview(Request $request): View|RedirectResponse
     {
         $fileKey = $request->hasFile('import_file') ? 'import_file' : 'csv_file';
 
         $request->validate([
             $fileKey => ['required', 'file', 'max:15360'],
-            'source_of_lead' => ['nullable', 'string', 'in:' . implode(',', Lead::SOURCE_OF_LEAD_OPTIONS)],
-            'source_of_person' => ['nullable', 'string', 'in:' . implode(',', Lead::SOURCE_OF_PERSON_OPTIONS)],
-        ], [
-            "{$fileKey}.required" => 'Please select a CSV, XLS, or XLSX spreadsheet file to upload.',
-            "{$fileKey}.max" => 'Maximum allowed spreadsheet file size is 15 MB.',
-            'source_of_lead.in' => 'Source of Lead must be one of: Facebook, Instagram, Google, LinkedIn.',
-            'source_of_person.in' => 'Source of Person must be one of: Myself, Sales Head, Owner.',
+            'source_of_lead' => ['nullable', 'string', 'max:100'],
+            'source_of_person' => ['nullable', 'string', 'max:100'],
         ]);
 
         $file = $request->file($fileKey);
@@ -181,7 +202,7 @@ class LeadImportController extends Controller
         $ext = strtolower($file->getClientOriginalExtension());
 
         if (!in_array($ext, SpreadsheetImportService::ALLOWED_EXTENSIONS, true)) {
-            return back()->withErrors([$fileKey => "Unsupported file format '.{$ext}'. Please upload a .csv, .xls, or .xlsx file."]);
+            return back()->withErrors([$fileKey => "Unsupported file format '.{$ext}'. Allowed: .csv, .xls, .xlsx."]);
         }
 
         $previousTemp = session('import_temp_path');
@@ -202,8 +223,8 @@ class LeadImportController extends Controller
             return back()->withErrors([$fileKey => $e->getMessage()]);
         }
 
-        $sourceOfLead = $request->input('source_of_lead');
-        $sourceOfPerson = $request->input('source_of_person');
+        $sourceOfLead = $request->input('source_of_lead', 'CSV / Excel Import');
+        $sourceOfPerson = $request->input('source_of_person', Auth::user()->isAdmin() ? 'Sales Head' : 'Myself');
 
         session([
             'import_temp_path' => $path,
@@ -219,7 +240,10 @@ class LeadImportController extends Controller
         $sampleRows = $parsed['rows'];
         $totalRows = $parsed['total_rows'];
         $suggestedMapping = $this->spreadsheetService->autoDetectMapping($headers);
-        $previewStats = $this->computePreviewStats($sampleRows, $suggestedMapping);
+        $leadSources = Lead::LEAD_SOURCES;
+        $salesPersons = Auth::user()->isAdmin()
+            ? User::whereHas('role', fn($q) => $q->where('name', 'sales_person'))->where('status', 'active')->orderBy('name')->get()
+            : collect();
 
         return view('leads.import_mapping', compact(
             'headers',
@@ -230,23 +254,21 @@ class LeadImportController extends Controller
             'format',
             'originalName',
             'suggestedMapping',
-            'previewStats',
             'sourceOfLead',
-            'sourceOfPerson'
+            'sourceOfPerson',
+            'leadSources',
+            'salesPersons'
         ));
     }
 
-    /**
-     * Switch worksheet on multi-sheet XLS/XLSX files without re-uploading
-     */
     public function selectSheet(Request $request): View|RedirectResponse
     {
         $tempPath = session('import_temp_path');
         $format = session('import_file_format');
         $sheets = session('import_sheets', []);
         $originalName = session('import_original_filename', 'spreadsheet');
-        $sourceOfLead = $request->input('source_of_lead', session('import_source_of_lead'));
-        $sourceOfPerson = $request->input('source_of_person', session('import_source_of_person'));
+        $sourceOfLead = $request->input('source_of_lead', session('import_source_of_lead', 'CSV / Excel Import'));
+        $sourceOfPerson = $request->input('source_of_person', session('import_source_of_person', 'Myself'));
 
         if (!$tempPath || !Storage::exists($tempPath)) {
             return redirect()->route('leads.import')->withErrors(['import_file' => 'Import session expired. Please upload your file again.']);
@@ -273,7 +295,10 @@ class LeadImportController extends Controller
         $sampleRows = $parsed['rows'];
         $totalRows = $parsed['total_rows'];
         $suggestedMapping = $this->spreadsheetService->autoDetectMapping($headers);
-        $previewStats = $this->computePreviewStats($sampleRows, $suggestedMapping);
+        $leadSources = Lead::LEAD_SOURCES;
+        $salesPersons = Auth::user()->isAdmin()
+            ? User::whereHas('role', fn($q) => $q->where('name', 'sales_person'))->where('status', 'active')->orderBy('name')->get()
+            : collect();
 
         return view('leads.import_mapping', compact(
             'headers',
@@ -284,16 +309,14 @@ class LeadImportController extends Controller
             'format',
             'originalName',
             'suggestedMapping',
-            'previewStats',
             'sourceOfLead',
-            'sourceOfPerson'
+            'sourceOfPerson',
+            'leadSources',
+            'salesPersons'
         ));
     }
 
-    /**
-     * Process mapped import (preserved for backward compatibility; only Business Name & Phone Number required)
-     */
-    public function process(Request $request): RedirectResponse|View
+    public function process(Request $request): RedirectResponse
     {
         $user = Auth::user();
         $tempPath = session('import_temp_path');
@@ -308,29 +331,30 @@ class LeadImportController extends Controller
             return redirect()->route('leads.import')->withErrors(['import_file' => 'Import session expired. Please upload again.']);
         }
 
-        $request->merge([
-            'source_of_lead' => $request->input('source_of_lead') ?: session('import_source_of_lead'),
-            'source_of_person' => $request->input('source_of_person') ?: session('import_source_of_person'),
-        ]);
-
         $validated = $request->validate([
-            'source_of_lead' => ['required', 'string', 'in:' . implode(',', Lead::SOURCE_OF_LEAD_OPTIONS)],
-            'source_of_person' => ['required', 'string', 'in:' . implode(',', Lead::SOURCE_OF_PERSON_OPTIONS)],
+            'source_of_lead' => ['required', 'string', 'max:100'],
+            'source_of_person' => ['nullable', 'string', 'max:100'],
             'col_business_name' => ['required', 'string'],
             'col_phone' => ['required', 'string'],
+            'col_client_name' => ['required', 'string'],
+            'col_designation' => ['nullable', 'string'],
+            'col_birthday' => ['nullable', 'string'],
+            'col_email' => ['nullable', 'string'],
+            'col_source_of_lead' => ['nullable', 'string'],
+            'col_service' => ['nullable', 'string'],
+            'col_website' => ['nullable', 'string'],
             'col_city' => ['nullable', 'string'],
             'col_location' => ['nullable', 'string'],
             'col_industry' => ['nullable', 'string'],
             'col_country' => ['nullable', 'string'],
-            'col_email' => ['nullable', 'string'],
-            'col_website' => ['nullable', 'string'],
-            'col_client_name' => ['nullable', 'string'],
             'col_notes' => ['nullable', 'string'],
+            'assignment_mode' => ['nullable', 'in:self,pool,equal_split,specific'],
+            'assigned_user_ids' => ['nullable', 'array'],
+            'specific_user_id' => ['nullable', 'integer', 'exists:users,id'],
         ], [
-            'source_of_lead.required' => 'Please select a Source of Lead (Facebook, Instagram, Google, or LinkedIn) before importing.',
-            'source_of_person.required' => 'Please select a Source of Person (Myself, Sales Head, or Owner) before importing.',
-            'col_business_name.required' => 'Business Name column mapping is required.',
-            'col_phone.required' => 'Phone Number column mapping is required.',
+            'col_business_name.required' => 'Company Name column mapping is compulsory.',
+            'col_phone.required' => 'Contact Number column mapping is compulsory.',
+            'col_client_name.required' => 'Lead Name column mapping is compulsory.',
         ]);
 
         try {
@@ -342,9 +366,21 @@ class LeadImportController extends Controller
         }
 
         $mapping = $request->only([
-            'col_business_name', 'col_phone', 'col_city', 'col_location', 'col_industry',
-            'col_country', 'col_email', 'col_website', 'col_client_name', 'col_notes',
+            'col_business_name', 'col_phone', 'col_client_name', 'col_designation', 'col_birthday',
+            'col_email', 'col_source_of_lead', 'col_service', 'col_website', 'col_city',
+            'col_location', 'col_industry', 'col_country', 'col_notes',
         ]);
+
+        $assignmentMode = $user->isAdmin() ? ($validated['assignment_mode'] ?? 'pool') : 'self';
+        $assignedUserIds = [];
+        if ($assignmentMode === 'equal_split') {
+            $assignedUserIds = array_map('intval', $validated['assigned_user_ids'] ?? []);
+            if (empty($assignedUserIds)) {
+                $assignedUserIds = User::whereHas('role', fn($q) => $q->where('name', 'sales_person'))->where('status', 'active')->pluck('id')->all();
+            }
+        } elseif ($assignmentMode === 'specific' && !empty($validated['specific_user_id'])) {
+            $assignedUserIds = [(int) $validated['specific_user_id']];
+        }
 
         $batch = $this->executeImport(
             $user,
@@ -354,7 +390,9 @@ class LeadImportController extends Controller
             $format,
             $selectedSheet,
             $validated['source_of_lead'],
-            $validated['source_of_person']
+            ($validated['source_of_person'] ?? null) ?: ($user->isAdmin() ? 'Sales Head' : 'Myself'),
+            $assignmentMode,
+            $assignedUserIds
         );
 
         Storage::delete($tempPath);
@@ -363,15 +401,10 @@ class LeadImportController extends Controller
         return redirect()->route('leads.import.batch', $batch->id)
             ->with(
                 'success',
-                strtoupper($format) . " Import completed: {$batch->imported_rows} imported, {$batch->duplicate_rows} duplicate, {$batch->error_rows} invalid"
-                . " (of {$batch->total_rows} rows · {$batch->source_of_lead} · {$batch->source_of_person})."
+                strtoupper($format) . " Import completed: {$batch->imported_rows} imported, {$batch->duplicate_rows} duplicate, {$batch->error_rows} invalid."
             );
     }
 
-    /**
-     * Shared atomic import processor used by both direct 1-click import and mapped import.
-     * Only Business Name and Phone Number are required; all other supported fields are optional.
-     */
     protected function executeImport(
         User $user,
         array $rows,
@@ -380,18 +413,26 @@ class LeadImportController extends Controller
         string $format,
         ?string $selectedSheet,
         string $sourceOfLead,
-        string $sourceOfPerson
+        string $sourceOfPerson,
+        string $assignmentMode = 'self',
+        array $assignedUserIds = []
     ): LeadImportBatch {
         $colBusiness = $mapping['col_business_name'] ?? null;
         $colPhone = $mapping['col_phone'] ?? null;
+        $colClient = $mapping['col_client_name'] ?? null;
+        $colDesignation = $mapping['col_designation'] ?? null;
+        $colBirthday = $mapping['col_birthday'] ?? null;
+        $colEmail = $mapping['col_email'] ?? null;
+        $colRowSource = $mapping['col_source_of_lead'] ?? null;
+        $colService = $mapping['col_service'] ?? null;
+        $colWebsite = $mapping['col_website'] ?? null;
         $colCity = $mapping['col_city'] ?? null;
         $colLocation = $mapping['col_location'] ?? null;
         $colIndustry = $mapping['col_industry'] ?? null;
         $colCountry = $mapping['col_country'] ?? null;
-        $colEmail = $mapping['col_email'] ?? null;
-        $colWebsite = $mapping['col_website'] ?? null;
-        $colClient = $mapping['col_client_name'] ?? null;
         $colNotes = $mapping['col_notes'] ?? null;
+
+        $serviceMap = Service::where('is_active', true)->get()->keyBy(fn(Service $s) => strtolower(trim($s->name)));
 
         $batch = LeadImportBatch::create([
             'user_id' => $user->id,
@@ -400,6 +441,8 @@ class LeadImportController extends Controller
             'selected_sheet' => $selectedSheet,
             'source_of_lead' => $sourceOfLead,
             'source_of_person' => $sourceOfPerson,
+            'assignment_mode' => $assignmentMode,
+            'assigned_user_ids' => !empty($assignedUserIds) ? $assignedUserIds : null,
             'column_mapping' => $mapping,
             'status' => 'pending',
         ]);
@@ -411,11 +454,10 @@ class LeadImportController extends Controller
         $alreadyCount = 0;
         $niCount = 0;
         $errorCount = 0;
+        $importedLeadIds = [];
 
-        // Track within-file normalized phones, emails, and domains to catch duplicates inside the same spreadsheet
         $seenPhones = [];
         $seenEmails = [];
-        $seenDomains = [];
 
         foreach ($rows as $data) {
             $totalRows++;
@@ -423,23 +465,33 @@ class LeadImportController extends Controller
 
             $businessName = $colBusiness ? trim((string) ($data[$colBusiness] ?? '')) : '';
             $phone = $colPhone ? trim((string) ($data[$colPhone] ?? '')) : '';
+            $clientName = $colClient ? trim((string) ($data[$colClient] ?? '')) : '';
 
-            $city = ($colCity && isset($data[$colCity]) && trim((string) $data[$colCity]) !== '') ? trim((string) $data[$colCity]) : null;
-            $area = ($colLocation && isset($data[$colLocation]) && trim((string) $data[$colLocation]) !== '') ? trim((string) $data[$colLocation]) : null;
-            $category = ($colIndustry && isset($data[$colIndustry]) && trim((string) $data[$colIndustry]) !== '') ? trim((string) $data[$colIndustry]) : null;
-            $country = ($colCountry && isset($data[$colCountry]) && trim((string) $data[$colCountry]) !== '') ? trim((string) $data[$colCountry]) : null;
-            $email = ($colEmail && isset($data[$colEmail]) && trim((string) $data[$colEmail]) !== '') ? trim((string) $data[$colEmail]) : null;
-            $website = ($colWebsite && isset($data[$colWebsite]) && trim((string) $data[$colWebsite]) !== '') ? trim((string) $data[$colWebsite]) : null;
-            $clientName = ($colClient && isset($data[$colClient]) && trim((string) $data[$colClient]) !== '') ? trim((string) $data[$colClient]) : null;
-            $notes = ($colNotes && isset($data[$colNotes]) && trim((string) $data[$colNotes]) !== '') ? trim((string) $data[$colNotes]) : null;
+            $designation = ($colDesignation && !empty(trim((string) ($data[$colDesignation] ?? '')))) ? trim((string) $data[$colDesignation]) : null;
+            $birthdayRaw = ($colBirthday && !empty(trim((string) ($data[$colBirthday] ?? '')))) ? trim((string) $data[$colBirthday]) : null;
+            $birthday = $this->spreadsheetService->parseDateValue($birthdayRaw);
+            $email = ($colEmail && !empty(trim((string) ($data[$colEmail] ?? '')))) ? trim((string) $data[$colEmail]) : null;
+            $rowSource = ($colRowSource && !empty(trim((string) ($data[$colRowSource] ?? '')))) ? trim((string) $data[$colRowSource]) : $sourceOfLead;
+            $serviceName = ($colService && !empty(trim((string) ($data[$colService] ?? '')))) ? strtolower(trim((string) $data[$colService])) : null;
+            $serviceId = $serviceName && $serviceMap->has($serviceName) ? $serviceMap->get($serviceName)->id : null;
 
-            // Validate ONLY the 2 required spreadsheet fields: Business Name and Phone Number
+            $website = ($colWebsite && !empty(trim((string) ($data[$colWebsite] ?? '')))) ? trim((string) $data[$colWebsite]) : null;
+            $city = ($colCity && !empty(trim((string) ($data[$colCity] ?? '')))) ? trim((string) $data[$colCity]) : null;
+            $area = ($colLocation && !empty(trim((string) ($data[$colLocation] ?? '')))) ? trim((string) $data[$colLocation]) : null;
+            $category = ($colIndustry && !empty(trim((string) ($data[$colIndustry] ?? '')))) ? trim((string) $data[$colIndustry]) : null;
+            $country = ($colCountry && !empty(trim((string) ($data[$colCountry] ?? '')))) ? trim((string) $data[$colCountry]) : 'Pakistan';
+            $notes = ($colNotes && !empty(trim((string) ($data[$colNotes] ?? '')))) ? trim((string) $data[$colNotes]) : null;
+
+            // Validate ALL 3 compulsory Day-Shift fields: Company Name, Contact Number, Lead Name
             $missingFields = [];
             if ($businessName === '') {
-                $missingFields[] = 'Business Name';
+                $missingFields[] = 'Company Name';
             }
             if ($phone === '') {
-                $missingFields[] = 'Phone Number';
+                $missingFields[] = 'Contact Number';
+            }
+            if ($clientName === '') {
+                $missingFields[] = 'Lead Name';
             }
 
             if (!empty($missingFields)) {
@@ -450,12 +502,11 @@ class LeadImportController extends Controller
                     'business_name' => $businessName ?: null,
                     'phone' => $phone ?: null,
                     'status' => 'error',
-                    'failure_reason' => 'Missing required field(s): ' . implode(', ', $missingFields) . '.',
+                    'failure_reason' => 'Missing compulsory field(s): ' . implode(', ', $missingFields) . '.',
                 ]);
                 continue;
             }
 
-            // Optional email: accept blank; clear non-email placeholder text gracefully
             if ($email !== null && !filter_var($email, FILTER_VALIDATE_EMAIL)) {
                 $email = null;
             }
@@ -470,7 +521,7 @@ class LeadImportController extends Controller
                     'business_name' => $businessName,
                     'phone' => $phone,
                     'status' => 'error',
-                    'failure_reason' => 'Phone Number must contain a valid telephone number (at least 5 digits).',
+                    'failure_reason' => 'Contact Number must contain at least 5 digits.',
                 ]);
                 continue;
             }
@@ -478,23 +529,19 @@ class LeadImportController extends Controller
             $phoneVariants = NormalizationService::phoneMatchVariants($phoneNorm);
             $domain = NormalizationService::extractDomain($website);
 
-            // 0. Check within-file duplicates first (phone variants, email, domain)
+            // In-file duplicate check
             $inFileMatchRow = null;
             $inFileMatchReason = null;
             foreach ($phoneVariants as $variant) {
                 if (isset($seenPhones[$variant])) {
                     $inFileMatchRow = $seenPhones[$variant];
-                    $inFileMatchReason = "Duplicate phone number within uploaded file (matches earlier row #{$inFileMatchRow}).";
+                    $inFileMatchReason = "Duplicate contact number inside uploaded file (matches row #{$inFileMatchRow}).";
                     break;
                 }
             }
             if ($inFileMatchRow === null && $emailLower !== null && isset($seenEmails[$emailLower])) {
                 $inFileMatchRow = $seenEmails[$emailLower];
-                $inFileMatchReason = "Duplicate email address within uploaded file (matches earlier row #{$inFileMatchRow}).";
-            }
-            if ($inFileMatchRow === null && $domain !== '' && isset($seenDomains[$domain])) {
-                $inFileMatchRow = $seenDomains[$domain];
-                $inFileMatchReason = "Duplicate website domain within uploaded file (matches earlier row #{$inFileMatchRow}).";
+                $inFileMatchReason = "Duplicate email inside uploaded file (matches row #{$inFileMatchRow}).";
             }
 
             if ($inFileMatchRow !== null) {
@@ -510,18 +557,14 @@ class LeadImportController extends Controller
                 continue;
             }
 
-            // Mark row identifiers as seen within this file
             foreach ($phoneVariants as $variant) {
                 $seenPhones[$variant] = $rowIndex;
             }
             if ($emailLower !== null) {
                 $seenEmails[$emailLower] = $rowIndex;
             }
-            if ($domain !== '') {
-                $seenDomains[$domain] = $rowIndex;
-            }
 
-            // 1. Check Global DNC Registry (Highest Priority)
+            // 1. Global DNC Registry
             $dncMatch = $this->dncService->findDncMatch($phoneNorm, $emailLower, $domain);
             if ($dncMatch) {
                 $dncCount++;
@@ -531,27 +574,28 @@ class LeadImportController extends Controller
                     'business_name' => $businessName,
                     'phone' => $phone,
                     'status' => 'dnc_blocked',
-                    'failure_reason' => 'Blocked: Matched Global DNC Registry. Reason: ' . $dncMatch->reason,
+                    'failure_reason' => 'Blocked: Matched Global DNC Registry (' . $dncMatch->reason . ').',
                 ]);
                 continue;
             }
 
-            // 2. Check Global Already Clients Registry
+            // 2. Global Already Clients Registry
             $alreadyMatch = $this->alreadyClientService->findAlreadyClientMatch($phoneNorm, $emailLower, $domain);
             if ($alreadyMatch) {
                 $alreadyCount++;
+                $ownerName = $alreadyMatch->owner?->name ?? 'assigned owner';
                 LeadImportRow::create([
                     'batch_id' => $batch->id,
                     'row_index' => $rowIndex,
                     'business_name' => $businessName,
                     'phone' => $phone,
                     'status' => 'already_client_blocked',
-                    'failure_reason' => 'Blocked: Already an official CRM Client (' . $alreadyMatch->currency . ' ' . number_format($alreadyMatch->approved_deal_amount, 2) . ').',
+                    'failure_reason' => "Blocked: Already Client owned by {$ownerName}. Only the owner can open cross-sell opportunities via Already Clients.",
                 ]);
                 continue;
             }
 
-            // 3. Check Not Interested 2-Month Restriction (checks both primary & secondary numbers)
+            // 3. Not Interested 2-month hold
             $niMatch = $this->notInterestedService->findActiveRestriction($phoneNorm, $emailLower);
             if ($niMatch) {
                 $niCount++;
@@ -561,27 +605,19 @@ class LeadImportController extends Controller
                     'business_name' => $businessName,
                     'phone' => $phone,
                     'status' => 'not_interested_blocked',
-                    'failure_reason' => 'Blocked: Marked Not Interested. Contact restricted until ' . $niMatch->not_interested_expires_at->toFormattedDateString(),
+                    'failure_reason' => 'Blocked: Marked Not Interested until ' . $niMatch->not_interested_expires_at->toFormattedDateString(),
                 ]);
                 continue;
             }
 
-            // 4. Duplicate & Active Ownership Check across ALL existing leads (primary + secondary phones, email, domain, business name)
-            $duplicateLead = $this->findDuplicateLead($phoneNorm, $emailLower, $domain, $businessName);
+            // 4. Existing CRM Lead duplicate
+            $duplicateLead = $this->findDuplicateLead($phoneNorm, $emailLower);
             if ($duplicateLead) {
                 $dupCount++;
-                $matchedSecondary = !in_array($duplicateLead->phone_normalized, $phoneVariants, true)
-                    && $duplicateLead->additionalPhones->contains(fn($p) => in_array($p->phone_normalized, $phoneVariants, true));
-
-                if ($duplicateLead->assignedBooker) {
-                    $ownerMsg = $matchedSecondary
-                        ? 'Duplicate secondary phone number on lead "' . $duplicateLead->business_name . '" — actively owned by Booker: ' . $duplicateLead->assignedBooker->name . ' (ownership protected).'
-                        : 'Actively owned by Booker: ' . $duplicateLead->assignedBooker->name . ' (ownership protected).';
-                } else {
-                    $ownerMsg = $matchedSecondary
-                        ? 'Duplicate phone matches secondary number already saved on "' . $duplicateLead->business_name . '" in the CRM.'
-                        : 'Duplicate lead already exists in the CRM (Status: ' . ucfirst(str_replace('_', ' ', $duplicateLead->status)) . ').';
-                }
+                $owner = $duplicateLead->assignedSalesPerson ?? $duplicateLead->assignedBooker;
+                $ownerMsg = $owner
+                    ? 'Duplicate: Actively owned by ' . $owner->name . '.'
+                    : 'Duplicate lead already exists in the CRM (Status: ' . ucfirst(str_replace('_', ' ', $duplicateLead->status)) . ').';
 
                 LeadImportRow::create([
                     'batch_id' => $batch->id,
@@ -595,31 +631,24 @@ class LeadImportController extends Controller
                 continue;
             }
 
-            // 5. Eligible Row: Atomic Transaction + Race-Safe Ownership Assignment
             try {
                 $lead = DB::transaction(function () use (
-                    $businessName, $phone, $phoneNorm, $phoneVariants, $clientName, $emailLower, $website, $domain,
-                    $country, $city, $area, $category, $notes, $user, $format, $sourceOfLead, $sourceOfPerson
+                    $businessName, $phone, $phoneNorm, $phoneVariants, $clientName, $designation, $birthday,
+                    $emailLower, $website, $domain, $country, $city, $area, $category, $notes,
+                    $user, $format, $rowSource, $sourceOfPerson, $serviceId, $assignmentMode
                 ) {
-                    // Re-verify inside transaction with row lock for race safety across primary & secondary numbers
-                    $raceCheck = Lead::with('assignedBooker')
-                        ->whereAnyPhoneMatches($phoneVariants)
-                        ->lockForUpdate()
-                        ->first();
+                    $raceCheck = Lead::whereAnyPhoneMatches($phoneVariants)->lockForUpdate()->first();
                     if ($raceCheck) {
-                        $ownerName = $raceCheck->assignedBooker?->name;
-                        throw new \RuntimeException(
-                            $ownerName
-                                ? 'Actively owned by Booker: ' . $ownerName
-                                : 'Duplicate phone already exists in the CRM.'
-                        );
+                        throw new \RuntimeException('Duplicate contact number already exists in the CRM.');
                     }
 
                     $newLead = Lead::create([
                         'business_name' => $businessName,
-                        'phone' => $phone, // Preserved verbatim as text (leading zeros & '+' intact)
+                        'phone' => $phone,
                         'phone_normalized' => $phoneNorm,
                         'client_name' => $clientName,
+                        'designation' => $designation,
+                        'birthday' => $birthday,
                         'email' => $emailLower,
                         'website' => $website,
                         'website_domain' => $domain ?: null,
@@ -627,19 +656,26 @@ class LeadImportController extends Controller
                         'city' => $city,
                         'location' => $area,
                         'industry' => $category,
-                        'lead_source' => $sourceOfLead,
-                        'source_of_lead' => $sourceOfLead,
+                        'lead_source' => $rowSource,
+                        'source_of_lead' => $rowSource,
                         'source_of_person' => $sourceOfPerson,
+                        'service_id' => $serviceId,
+                        'client_type' => Lead::CLIENT_TYPE_NEW,
+                        'lead_pool_status' => $assignmentMode === 'self' ? 'assigned' : 'unassigned',
                         'notes' => $notes,
                         'status' => 'new',
                         'calling_column_id' => null,
                     ]);
 
-                    $this->ownershipService->assignOwnership($newLead, $user, strtolower($format) . '_import');
+                    if ($assignmentMode === 'self') {
+                        $this->ownershipService->assignOwnership($newLead, $user, strtolower($format) . '_import', $user);
+                    }
+
                     return $newLead;
                 });
 
                 $importedCount++;
+                $importedLeadIds[] = $lead->id;
                 LeadImportRow::create([
                     'batch_id' => $batch->id,
                     'row_index' => $rowIndex,
@@ -648,23 +684,8 @@ class LeadImportController extends Controller
                     'status' => 'imported',
                     'lead_id' => $lead->id,
                 ]);
-
-                app(\App\Services\GamificationService::class)->recordEvent(
-                    $user,
-                    'lead_imported',
-                    "lead_imported:{$lead->id}",
-                    "Imported lead: {$lead->business_name}",
-                    [
-                        'subject_type' => Lead::class,
-                        'subject_id' => $lead->id,
-                        'lead_id' => $lead->id,
-                        'metadata' => ['batch_id' => $batch->id],
-                    ],
-                    null,
-                    false
-                );
             } catch (\Throwable $e) {
-                $isDupRace = str_contains($e->getMessage(), 'Actively owned') || str_contains($e->getMessage(), 'Duplicate');
+                $isDupRace = str_contains($e->getMessage(), 'Duplicate');
                 if ($isDupRace) {
                     $dupCount++;
                 } else {
@@ -681,6 +702,16 @@ class LeadImportController extends Controller
             }
         }
 
+        // Apply Sales Head import distribution mode if requested (equal_split or specific)
+        if (!empty($importedLeadIds) && $assignmentMode === 'equal_split' && !empty($assignedUserIds)) {
+            $this->distributionService->distributeEqually($importedLeadIds, $assignedUserIds, $user);
+        } elseif (!empty($importedLeadIds) && $assignmentMode === 'specific' && !empty($assignedUserIds[0])) {
+            $targetRep = User::find($assignedUserIds[0]);
+            if ($targetRep) {
+                $this->distributionService->assignSpecifically($importedLeadIds, $targetRep, $user);
+            }
+        }
+
         $batch->update([
             'total_rows' => $totalRows,
             'imported_rows' => $importedCount,
@@ -694,20 +725,13 @@ class LeadImportController extends Controller
 
         AuditService::log('spreadsheet_import_completed', $batch, null, [
             'format' => strtoupper($format),
-            'sheet' => $selectedSheet,
             'source_of_lead' => $sourceOfLead,
-            'source_of_person' => $sourceOfPerson,
+            'assignment_mode' => $assignmentMode,
             'total' => $totalRows,
             'imported' => $importedCount,
             'duplicate' => $dupCount,
-            'dnc_blocked' => $dncCount,
-            'already_clients_blocked' => $alreadyCount,
             'errors' => $errorCount,
         ], $user);
-
-        if ($importedCount > 0) {
-            app(\App\Services\GamificationService::class)->evaluateUserProgress($user);
-        }
 
         return $batch;
     }
@@ -725,19 +749,23 @@ class LeadImportController extends Controller
 
     public function downloadSampleExcel()
     {
-        $path = public_path('samples/sales_crm_demo_leads.xlsx');
-        if (!file_exists($path)) {
-            abort(404, 'Sample Excel file not found.');
+        $dayShiftSample = public_path('samples/sales_crm_day_shift_leads.xlsx');
+        if (file_exists($dayShiftSample)) {
+            return response()->download($dayShiftSample, 'sales_crm_day_shift_leads.xlsx', [
+                'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            ]);
         }
 
-        return response()->download($path, 'sales_crm_demo_leads.xlsx', [
-            'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-        ]);
+        // Dynamic CSV fallback if xlsx sample wasn't built yet
+        return response()->streamDownload(function () {
+            $out = fopen('php://output', 'w');
+            fputcsv($out, ['Company Name', 'Contact Number', 'Lead Name', 'Designation', 'Birthday', 'Email Address', 'Lead Source', 'City']);
+            fputcsv($out, ['Apex Digital Solutions', '+92 300 4411223', 'Bilal Ahmed', 'Marketing Director', '1991-05-14', 'bilal@apexdigital.pk', 'Facebook Ads', 'Karachi']);
+            fputcsv($out, ['Crescent Textiles Ltd', '+92 321 8877665', 'Sana Tariq', 'Operations Head', '1988-11-22', 'sana@crescenttex.com', 'Google Ads', 'Lahore']);
+            fclose($out);
+        }, 'sales_crm_day_shift_leads.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
     }
 
-    /**
-     * Download formula-safe CSV Error Report for skipped/duplicate/blocked/invalid rows
-     */
     public function downloadErrorReport(LeadImportBatch $batch): StreamedResponse
     {
         $user = Auth::user();
@@ -755,7 +783,7 @@ class LeadImportController extends Controller
 
         return response()->streamDownload(function () use ($failedRows) {
             $handle = fopen('php://output', 'w');
-            fputcsv($handle, ['Spreadsheet Row #', 'Business Name', 'Phone Number', 'Issue Status', 'Failure Reason']);
+            fputcsv($handle, ['Spreadsheet Row #', 'Company Name', 'Contact Number', 'Issue Status', 'Failure Reason']);
 
             foreach ($failedRows as $row) {
                 fputcsv($handle, [
@@ -772,18 +800,12 @@ class LeadImportController extends Controller
         ]);
     }
 
-    /**
-     * Check duplicate across ALL existing leads:
-     * - Phone matches BOTH primary leads.phone_normalized AND secondary lead_phones.phone_normalized across all Bookers
-     * - Email, Website Domain, and active Business Name also checked against protected leads
-     */
-    protected function findDuplicateLead(string $phoneNorm, ?string $email, string $domain, string $businessName): ?Lead
+    protected function findDuplicateLead(string $phoneNorm, ?string $email): ?Lead
     {
         $phoneVariants = NormalizationService::phoneMatchVariants($phoneNorm);
 
-        // 1. Primary OR Secondary phone match across ALL existing leads in the CRM
         if (!empty($phoneVariants)) {
-            $phoneDuplicate = Lead::with(['assignedBooker', 'additionalPhones'])
+            $phoneDuplicate = Lead::with(['assignedSalesPerson', 'assignedBooker', 'additionalPhones'])
                 ->whereAnyPhoneMatches($phoneVariants)
                 ->first();
 
@@ -792,61 +814,13 @@ class LeadImportController extends Controller
             }
         }
 
-        // 2. Email, Website Domain, or active Business Name match on owned/protected leads
-        if (empty($email) && empty($domain) && empty($businessName)) {
-            return null;
+        if (!empty($email)) {
+            return Lead::with(['assignedSalesPerson', 'assignedBooker'])
+                ->where('email', $email)
+                ->whereNotIn('status', ['deal_lost'])
+                ->first();
         }
 
-        return Lead::with(['assignedBooker', 'additionalPhones'])
-            ->where(function ($q) use ($email, $domain, $businessName) {
-                if (!empty($email)) {
-                    $q->orWhere('email', strtolower(trim($email)));
-                }
-                if (!empty($domain)) {
-                    $q->orWhere('website_domain', $domain);
-                }
-                if (!empty($businessName)) {
-                    $q->orWhere(function ($bn) use ($businessName) {
-                        $bn->whereRaw('LOWER(business_name) = ?', [strtolower($businessName)])
-                           ->whereNotNull('assigned_booker_id');
-                    });
-                }
-            })
-            ->where(function ($q) {
-                $q->whereNotNull('assigned_booker_id')
-                  ->orWhereIn('status', ['closure_pending', 'deal_won']);
-            })
-            ->first();
-    }
-
-    /**
-     * Run quick diagnostic check on sample preview rows (Business Name + Phone Number required)
-     */
-    protected function computePreviewStats(array $sampleRows, array $mapping): array
-    {
-        $stats = ['ready' => 0, 'blocked' => 0, 'missing' => 0];
-        $bCol = $mapping['col_business_name'] ?? null;
-        $pCol = $mapping['col_phone'] ?? null;
-
-        if (!$bCol || !$pCol) {
-            return $stats;
-        }
-
-        foreach ($sampleRows as $row) {
-            $b = trim((string) ($row[$bCol] ?? ''));
-            $p = trim((string) ($row[$pCol] ?? ''));
-            if ($b === '' || $p === '') {
-                $stats['missing']++;
-                continue;
-            }
-            $pn = NormalizationService::normalizePhone($p);
-            if ($this->dncService->findDncMatch($pn) || $this->alreadyClientService->findAlreadyClientMatch($pn) || $this->ownershipService->findLeadByAnyPhone($pn)) {
-                $stats['blocked']++;
-            } else {
-                $stats['ready']++;
-            }
-        }
-
-        return $stats;
+        return null;
     }
 }

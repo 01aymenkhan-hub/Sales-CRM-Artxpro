@@ -1,8 +1,8 @@
 @extends('layouts.app')
 
 @section('title', 'Calling Board')
-@section('header_title', 'Booker Calling Board')
-@section('header_subtitle', 'Switch between Kanban Board and List View, copy phone numbers in one click, and manage Interested or Book Meeting details')
+@section('header_title', 'Sales Calling Board')
+@section('header_subtitle', 'Switch between Kanban Board & List View, copy phone numbers, open WhatsApp, and book Online/Physical meetings')
 
 @section('content')
 @php
@@ -80,17 +80,17 @@
                     <option value="industry" {{ request('sort_by') === 'industry' ? 'selected' : '' }}>Industry</option>
                 </select>
 
-                @if($isAdmin && $bookers->isNotEmpty())
-                    <select name="booker_id" class="crm-select !w-auto text-xs py-2" aria-label="Booker Filter">
-                        <option value="">All Bookers</option>
-                        @foreach($bookers as $b)
-                            <option value="{{ $b->id }}" {{ request('booker_id') == $b->id ? 'selected' : '' }}>{{ $b->clean_name }}</option>
+                @if($isAdmin && $salesPersons->isNotEmpty())
+                    <select name="sales_person_id" class="crm-select !w-auto text-xs py-2" aria-label="Sales Person Filter">
+                        <option value="">All Sales Persons</option>
+                        @foreach($salesPersons as $sp)
+                            <option value="{{ $sp->id }}" {{ request('sales_person_id') == $sp->id ? 'selected' : '' }}>{{ $sp->clean_name }}</option>
                         @endforeach
                     </select>
                 @endif
 
                 <button type="submit" class="btn-primary text-xs py-2">Filter</button>
-                @if(request()->anyFilled(['search', 'category', 'source_of_lead', 'date', 'sort_by', 'booker_id']))
+                @if(request()->anyFilled(['search', 'category', 'source_of_lead', 'date', 'sort_by', 'sales_person_id']))
                     <a href="{{ route('calling_board.index', ['view' => $activeView]) }}" class="btn-secondary text-xs py-2">Reset</a>
                 @endif
             </form>
@@ -318,6 +318,16 @@
                     <i data-lucide="phone-outgoing" class="w-3 h-3"></i>
                     <span>Log Call</span>
                 </button>
+                <a id="drawer-whatsapp-link" href="#"
+                   class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-600 hover:text-white transition-colors">
+                    <i data-lucide="message-circle" class="w-3 h-3"></i>
+                    <span>WhatsApp</span>
+                </a>
+                <a id="drawer-book-full-link" href="#"
+                   class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border border-amber-200 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/30 text-[11px] font-semibold text-amber-700 dark:text-amber-300 hover:bg-amber-600 hover:text-white transition-colors">
+                    <i data-lucide="calendar-plus" class="w-3 h-3"></i>
+                    <span>Book Meeting</span>
+                </a>
                 <a id="drawer-profile-link" href="#" class="text-[11px] font-semibold hover:text-[#365CF5] inline-flex items-center gap-1" style="color: var(--text-muted);">
                     <span>Full Profile</span>
                     <i data-lucide="external-link" class="w-3 h-3"></i>
@@ -530,7 +540,7 @@
                             <span id="bm-section-heading">Book First Client Consultation</span>
                         </h3>
                         <p id="bm-section-subtitle" class="text-[11px] mt-0.5" style="color: var(--text-muted);">
-                            Checks live Closer availability across schedules &amp; timezones. Falls back to Sales Head automatically if no Closer is available.
+                            Checks live Sales Head (mandatory) &amp; Sales Person availability across schedules. Need a Physical meeting with Google Maps or external invitees? Use "Book Meeting" above.
                         </p>
                     </div>
                     <span class="crm-badge badge-emerald !text-[10px] flex-shrink-0">
@@ -564,7 +574,7 @@
                     <div>
                         <label for="bm_client_timezone" class="crm-label">Client IANA Timezone <span class="text-rose-500">*</span></label>
                         <select id="bm_client_timezone" name="client_timezone" required class="crm-select text-xs" onchange="drawerCheckAvailability()">
-                            @include('partials.timezone-options', ['selected' => 'America/New_York'])
+                            @include('partials.timezone-options', ['selected' => 'Asia/Karachi'])
                         </select>
                     </div>
 
@@ -580,7 +590,7 @@
                     <!-- Choose Closer / Sales Head Fallback Selector -->
                     <div class="space-y-2">
                         <div class="flex items-center justify-between gap-2">
-                            <label class="crm-label !mb-0">Choose Closer / Assignee</label>
+                            <label class="crm-label !mb-0">Choose Sales Person / Assignee (Sales Head Included)</label>
                             <button type="button" onclick="drawerCheckAvailability()" class="text-[11px] font-semibold text-[#365CF5] hover:underline inline-flex items-center gap-1">
                                 <i data-lucide="refresh-cw" class="w-3 h-3"></i> Refresh
                             </button>
@@ -604,7 +614,7 @@
                             <input type="text" id="bm_agenda" name="agenda" value="Introductory Discovery & Needs Assessment" class="crm-input text-xs">
                         </div>
                         <div>
-                            <label for="bm_notes" class="crm-label">Briefing Notes for Closer &amp; Sales Head</label>
+                            <label for="bm_notes" class="crm-label">Briefing Notes for Sales Head &amp; Team</label>
                             <textarea id="bm_notes" name="notes" rows="2" placeholder="Pain points, goals, budget context..." class="crm-input text-xs"></textarea>
                         </div>
                     </div>
@@ -1402,24 +1412,15 @@ function renderSavedPhonesInInterested(additionalPhones) {
     `).join('');
 }
 
-function getQualificationBadgeClass(qStatus) {
-    if (qStatus === 'qualified') return 'badge-emerald';
-    if (qStatus === 'pending_review') return 'badge-amber';
-    if (qStatus === 'disqualification_pending_admin' || qStatus === 'disqualified') return 'badge-rose';
-    return 'badge-slate';
-}
-
 function renderBookedMeetingsInBookMeetingPanel(meetings) {
     const panel = document.getElementById('bm-booked-meetings-panel');
     if (!panel) return;
 
     panel.innerHTML = meetings.map((m) => {
         const badgeCls = m.status === 'confirmed' ? 'badge-emerald' : (m.status === 'completed' ? 'badge-blue' : 'badge-rose');
-        const qualBadgeCls = getQualificationBadgeClass(m.qualification_status);
-        const qualLabel = m.qualification_label || 'Pending Closer Review';
-        const assigneeBadge = m.assigned_to_sales_head
-            ? `<span class="crm-badge badge-amber !text-[10px]">Sales Head Fallback</span>`
-            : `<span class="crm-badge badge-purple !text-[10px]">Closer Assigned</span>`;
+        const modeBadge = m.meeting_mode === 'physical'
+            ? `<span class="crm-badge badge-amber !text-[10px]">Physical</span>`
+            : `<span class="crm-badge badge-blue !text-[10px]">Online</span>`;
 
         return `
             <div class="p-3.5 rounded-xl border crm-border space-y-2.5 text-xs" style="background-color: var(--bg-card);">
@@ -1428,14 +1429,13 @@ function renderBookedMeetingsInBookMeetingPanel(meetings) {
                         <a href="${esc(m.show_url)}" class="font-display font-bold text-sm text-[#365CF5] hover:underline block truncate">${esc(m.title)}</a>
                         <div class="mt-1 flex items-center gap-1.5 flex-wrap">
                             <span class="crm-badge ${badgeCls} !text-[10px]">${esc(m.status)}</span>
-                            <span class="crm-badge ${qualBadgeCls} !text-[10px]">${esc(qualLabel)}</span>
-                            ${assigneeBadge}
+                            ${modeBadge}
                         </div>
                     </div>
                 </div>
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px] p-2.5 rounded-lg crm-subtle border crm-border">
                     <div>
-                        <span class="block text-[10px] uppercase font-bold" style="color: var(--text-muted);">Assigned To</span>
+                        <span class="block text-[10px] uppercase font-bold" style="color: var(--text-muted);">Participants</span>
                         <strong style="color: var(--text-primary);">${esc(m.assignee_name)}</strong>
                     </div>
                     <div>
@@ -1448,12 +1448,6 @@ function renderBookedMeetingsInBookMeetingPanel(meetings) {
                         <span class="block text-[10px]" style="color: var(--text-muted);">Client TZ: ${esc(m.client_slot_label)}</span>
                     </div>
                 </div>
-                ${m.disqualification_reason ? `
-                    <div class="p-2 rounded-lg bg-rose-50 dark:bg-rose-950/35 border border-rose-200 dark:border-rose-800 text-[11px] text-rose-700 dark:text-rose-300">
-                        <strong>Disqualification Reason:</strong> ${esc(m.disqualification_reason)}
-                        ${m.qualification_admin_notes ? `<div class="mt-1"><strong>Admin Notes:</strong> ${esc(m.qualification_admin_notes)}</div>` : ''}
-                    </div>
-                ` : ''}
                 ${m.cancellation_reason ? `
                     <div class="p-2 rounded-lg bg-rose-50 dark:bg-rose-950/35 border border-rose-200 dark:border-rose-800 text-[11px] text-rose-700 dark:text-rose-300">
                         <strong>Cancelled Reason:</strong> ${esc(m.cancellation_reason)}
@@ -1566,6 +1560,8 @@ function renderLeadPanel(data) {
     document.getElementById('drawer-phone-text').textContent = lead.phone;
     document.getElementById('drawer-copy-phone-btn').setAttribute('data-copy-phone', lead.phone);
     document.getElementById('drawer-profile-link').setAttribute('href', lead.profile_url);
+    document.getElementById('drawer-whatsapp-link')?.setAttribute('href', `/whatsapp/lead/${lead.id}`);
+    document.getElementById('drawer-book-full-link')?.setAttribute('href', `/meetings/create?lead_id=${lead.id}`);
     document.getElementById('drawer-lead-status-text').textContent = lead.status_label + (lead.not_interested_until ? ` (Hold until ${lead.not_interested_until})` : '');
 
     // Client Name subtitle
@@ -1682,7 +1678,7 @@ function renderLeadPanel(data) {
             bookedPanel.classList.add('hidden');
             bookingForm.classList.remove('hidden');
             if (headingEl) headingEl.textContent = 'Book First Client Consultation';
-            if (subtitleEl) subtitleEl.textContent = 'Checks live Closer availability across schedules & timezones. Falls back to Sales Head automatically if no Closer is available.';
+            if (subtitleEl) subtitleEl.textContent = 'Checks live Sales Head (mandatory) & Sales Person availability across schedules.';
             drawerCheckAvailability();
         }
     } else if (lead.customer_response || lead.callback_at_label || lead.document_link || lead.notes) {
@@ -1696,7 +1692,7 @@ function renderLeadPanel(data) {
         `;
     }
 
-    // Meetings list (Bookers see schedule & status ONLY, never join links)
+    // Meetings list
     const meetingsList = document.getElementById('drawer-meetings-list');
     if (data.meetings && data.meetings.length > 0) {
         meetingsList.innerHTML = data.meetings.map((m) => `
@@ -1705,17 +1701,9 @@ function renderLeadPanel(data) {
                     <a href="${esc(m.show_url)}" class="font-bold text-[#365CF5] hover:underline truncate">${esc(m.title)}</a>
                     <span class="crm-badge ${m.status === 'confirmed' ? 'badge-emerald' : (m.status === 'cancelled' ? 'badge-rose' : 'badge-blue')} !text-[10px]">${esc(m.status)}</span>
                 </div>
-                <div class="flex items-center gap-1.5 flex-wrap">
-                    <span class="crm-badge ${getQualificationBadgeClass(m.qualification_status)} !text-[10px]">${esc(m.qualification_label || 'Pending Closer Review')}</span>
-                </div>
                 <div class="text-[11px]" style="color: var(--text-secondary);">
-                    ${esc(m.viewer_slot_label)} · Assigned: <strong>${esc(m.assignee_name)}</strong>
+                    ${esc(m.viewer_slot_label)} · Participants: <strong>${esc(m.assignee_name)}</strong>
                 </div>
-                ${m.disqualification_reason ? `
-                    <div class="text-[11px] text-rose-600 dark:text-rose-400">
-                        <strong>Reason:</strong> ${esc(m.disqualification_reason)}
-                    </div>
-                ` : ''}
                 ${m.can_join && m.join_url ? `
                     <a href="${esc(m.join_url)}" target="_blank" rel="noopener" class="inline-flex items-center gap-1 text-[11px] font-semibold text-[#365CF5] hover:underline">
                         <i data-lucide="video" class="w-3 h-3"></i> Join Zoom
@@ -2147,8 +2135,8 @@ document.getElementById('drawer-booking-form')?.addEventListener('submit', (e) =
     const closerIdVal = document.getElementById('bm_closer_id').value;
     const payload = {
         lead_id: document.getElementById('bm_lead_id').value,
-        closer_id: closerIdVal ? Number(closerIdVal) : null,
-        assign_sales_head: bmSalesHeadFallback ? 1 : 0,
+        meeting_mode: 'online',
+        sales_person_id: closerIdVal ? Number(closerIdVal) : null,
         meeting_date: document.getElementById('bm_meeting_date').value,
         meeting_time: document.getElementById('bm_meeting_time').value,
         client_timezone: document.getElementById('bm_client_timezone').value,

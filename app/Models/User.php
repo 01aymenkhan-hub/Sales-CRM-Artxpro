@@ -48,24 +48,33 @@ class User extends Authenticatable
         return $this->belongsTo(Role::class);
     }
 
+    /**
+     * Sales Head / Admin (full team oversight & controls).
+     */
     public function isAdmin(): bool
     {
         return $this->role?->name === 'admin';
     }
 
-    public function isBooker(): bool
+    public function isSalesHead(): bool
     {
-        return $this->role?->name === 'booker';
+        return $this->isAdmin();
     }
 
-    public function isCloser(): bool
+    /**
+     * Unified Day-Shift Sales Person role (handles full sales lifecycle).
+     */
+    public function isSalesPerson(): bool
     {
-        return $this->role?->name === 'closer';
+        return in_array($this->role?->name, ['sales_person', 'booker', 'closer'], true);
     }
 
+    /**
+     * Both Sales Head and Sales Person support working schedules for meeting availability.
+     */
     public function hasWorkingSchedule(): bool
     {
-        return $this->isCloser() || $this->isBooker();
+        return $this->isAdmin() || $this->isSalesPerson();
     }
 
     public function workingSchedules(): HasMany
@@ -83,14 +92,14 @@ class User extends Authenticatable
         return $this->hasOne(UserCalendarConnection::class)->where('provider', 'google');
     }
 
-    public function leadsAsBooker(): HasMany
+    public function whatsappAccount(): HasOne
     {
-        return $this->hasMany(Lead::class, 'assigned_booker_id');
+        return $this->hasOne(WhatsAppAccount::class);
     }
 
-    public function leadsAsCloser(): HasMany
+    public function assignedLeads(): HasMany
     {
-        return $this->hasMany(Lead::class, 'assigned_closer_id');
+        return $this->hasMany(Lead::class, 'assigned_sales_person_id');
     }
 
     public function bookedMeetings(): HasMany
@@ -98,9 +107,9 @@ class User extends Authenticatable
         return $this->hasMany(Meeting::class, 'booked_by_id');
     }
 
-    public function closerMeetings(): HasMany
+    public function salesPersonMeetings(): HasMany
     {
-        return $this->hasMany(Meeting::class, 'closer_id');
+        return $this->hasMany(Meeting::class, 'sales_person_id');
     }
 
     public function salesHeadMeetings(): HasMany
@@ -110,7 +119,22 @@ class User extends Authenticatable
 
     public function dealClosureRequests(): HasMany
     {
-        return $this->hasMany(DealClosureRequest::class, 'closer_id');
+        return $this->hasMany(DealClosureRequest::class, 'sales_person_id');
+    }
+
+    public function ownedClients(): HasMany
+    {
+        return $this->hasMany(AlreadyClient::class, 'owner_sales_person_id');
+    }
+
+    public function clientProjects(): HasMany
+    {
+        return $this->hasMany(ClientProject::class, 'owner_sales_person_id');
+    }
+
+    public function dailySalesReports(): HasMany
+    {
+        return $this->hasMany(DailySalesReport::class)->orderByDesc('report_date');
     }
 
     public function notifications(): HasMany
@@ -158,61 +182,12 @@ class User extends Authenticatable
         return $this->hasMany(UserAchievement::class)->with('achievement')->orderBy('unlocked_at', 'desc');
     }
 
-    public function gamificationEvents(): HasMany
-    {
-        return $this->hasMany(GamificationEvent::class)->orderByDesc('occurred_at');
-    }
-
-    public function levelUnlocks(): HasMany
-    {
-        return $this->hasMany(UserLevelUnlock::class)->with('level')->orderByDesc('unlocked_at');
-    }
-
-    public function levelRetentionLogs(): HasMany
-    {
-        return $this->hasMany(UserLevelRetentionLog::class)->orderByDesc('evaluated_at');
-    }
-
-    public function missionCompletions(): HasMany
-    {
-        return $this->hasMany(UserMissionCompletion::class)->with('mission')->orderByDesc('completed_at');
-    }
-
+    /**
+     * Strictly 2 clean themes: Light and Dark (Gamification mode removed).
+     */
     public function effectiveTheme(): string
     {
-        $pref = $this->theme_preference ?? 'light';
-        return in_array($pref, ['light', 'dark', 'gamification'], true) ? $pref : 'light';
-    }
-
-    public function activeProfileTitle(): ?string
-    {
-        $latestLevelTitle = $this->levelUnlocks()
-            ->where('is_currently_active', true)
-            ->whereNotNull('profile_title_snapshot')
-            ->where('profile_title_snapshot', '!=', '')
-            ->orderByDesc('threshold_snapshot')
-            ->orderByDesc('unlocked_at')
-            ->value('profile_title_snapshot');
-
-        if ($latestLevelTitle) {
-            return $latestLevelTitle;
-        }
-
-        $latestMissionTitle = $this->missionCompletions()
-            ->whereNotNull('profile_title_snapshot')
-            ->where('profile_title_snapshot', '!=', '')
-            ->orderByDesc('completed_at')
-            ->value('profile_title_snapshot');
-
-        if ($latestMissionTitle) {
-            return $latestMissionTitle;
-        }
-
-        return $this->userAchievements()
-            ->whereNotNull('profile_title_snapshot')
-            ->where('profile_title_snapshot', '!=', '')
-            ->orderByDesc('unlocked_at')
-            ->value('profile_title_snapshot');
+        return $this->theme_preference === 'dark' ? 'dark' : 'light';
     }
 
     public function getAvatarUrlAttribute(): ?string
@@ -225,29 +200,14 @@ class User extends Authenticatable
 
     public static function stripRoleSuffix(?string $name): string
     {
-        $clean = preg_replace('/\s*\((?:booker|meeting\s*booker|closer|sales\s*head|admin(?:\s*\/\s*sales\s*head)?|staff|user)\)\s*/iu', '', trim((string) $name));
+        $clean = preg_replace('/\s*\((?:booker|meeting\s*booker|closer|sales\s*person|sales\s*head|admin(?:\s*\/\s*sales\s*head)?|staff|user)\)\s*/iu', '', trim((string) $name));
         $clean = preg_replace('/\s{2,}/', ' ', (string) $clean);
         return trim((string) $clean);
     }
 
-    public static function inferRoleFromName(?string $name): ?string
-    {
-        $n = (string) $name;
-        if (preg_match('/\(\s*(?:sales\s*head|admin)\s*\)/i', $n)) {
-            return 'admin';
-        }
-        if (preg_match('/\(\s*closer\s*\)/i', $n)) {
-            return 'closer';
-        }
-        if (preg_match('/\(\s*(?:meeting\s*)?booker\s*\)/i', $n)) {
-            return 'booker';
-        }
-        return null;
-    }
-
     public static function roleBadgeMeta(?string $role, ?string $fallbackName = null): array
     {
-        $normalized = strtolower(trim((string) ($role ?: self::inferRoleFromName($fallbackName) ?: '')));
+        $normalized = strtolower(trim((string) $role));
 
         return match (true) {
             in_array($normalized, ['admin', 'sales_head', 'sales head'], true) => [
@@ -256,15 +216,9 @@ class User extends Authenticatable
                 'pill_class' => 'crm-role-pill--admin',
                 'dark_pill_class' => 'crm-role-pill--admin crm-role-pill--dark',
             ],
-            $normalized === 'closer' => [
-                'role' => 'closer',
-                'label' => 'Closer',
-                'pill_class' => 'crm-role-pill--closer',
-                'dark_pill_class' => 'crm-role-pill--closer crm-role-pill--dark',
-            ],
-            in_array($normalized, ['booker', 'meeting_booker', 'meeting booker'], true) => [
-                'role' => 'booker',
-                'label' => 'Booker',
+            in_array($normalized, ['sales_person', 'sales person', 'booker', 'closer'], true) => [
+                'role' => 'sales_person',
+                'label' => 'Sales Person',
                 'pill_class' => 'crm-role-pill--booker',
                 'dark_pill_class' => 'crm-role-pill--booker crm-role-pill--dark',
             ],
@@ -302,20 +256,12 @@ class User extends Authenticatable
             return true;
         }
 
-        if ($this->isBooker()) {
-            return $lead->assigned_booker_id === $this->id;
-        }
-
-        if ($this->isCloser()) {
-            return $lead->assigned_closer_id === $this->id;
-        }
-
-        return false;
+        $ownerId = $lead->assigned_sales_person_id ?: ($lead->assigned_booker_id ?: $lead->assigned_closer_id);
+        return $ownerId !== null && (int) $ownerId === (int) $this->id;
     }
 
     /**
-     * Among CRM staff, meeting join access belongs strictly to the assigned Closer and authorized Sales Head (Admin).
-     * Bookers can schedule and view meeting details, never join or receive join links.
+     * Both Sales Head and the assigned/booking Sales Person can join online meetings.
      */
     public function canJoinMeeting(Meeting $meeting): bool
     {
@@ -323,10 +269,8 @@ class User extends Authenticatable
             return true;
         }
 
-        if ($this->isCloser()) {
-            return $meeting->closer_id !== null && (int) $meeting->closer_id === (int) $this->id;
-        }
-
-        return false;
+        return (int) ($meeting->sales_person_id ?? 0) === (int) $this->id
+            || (int) ($meeting->booked_by_id ?? 0) === (int) $this->id
+            || (int) ($meeting->closer_id ?? 0) === (int) $this->id;
     }
 }

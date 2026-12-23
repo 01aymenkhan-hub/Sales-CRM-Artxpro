@@ -2,7 +2,7 @@
 
 @section('title', 'My Profile')
 @section('header_title', 'My Account & Preferences')
-@section('header_subtitle', 'Update your profile photo, timezone, password, earned badges & saved Light / Dark / Gamification theme')
+@section('header_subtitle', 'Update your profile photo, timezone, password & saved Light / Dark theme')
 
 @section('content')
 <div class="max-w-3xl mx-auto space-y-6 animate-fade-up">
@@ -14,46 +14,12 @@
                     <h2 class="font-display font-extrabold text-xl"><x-user-name :user="$user" size="sm" /></h2>
                     <div class="flex flex-wrap items-center gap-2 mt-1">
                         <span class="crm-badge badge-blue">{{ $user->role?->display_name }}</span>
-                        @if(!empty($gamificationSummary['active_profile_title']))
-                            <span class="crm-badge badge-purple gam-badge-art">
-                                <i data-lucide="sparkles" class="w-3 h-3"></i> {{ $gamificationSummary['active_profile_title'] }}
-                            </span>
-                        @endif
-                        @php $pLvl = $gamificationSummary['current_level']['level']->name ?? ($gamificationSummary['current_level']['snapshot_name'] ?? null); @endphp
-                        @if($pLvl)
-                            <span class="crm-badge badge-amber">Level: {{ $pLvl }}</span>
-                        @endif
                         <span class="crm-badge badge-emerald">{{ ucfirst($user->status) }}</span>
                         <span class="text-xs" style="color: var(--text-muted);">Member since {{ $user->created_at->format('M Y') }}</span>
                     </div>
                 </div>
             </div>
-            @if(!empty($gamificationSummary))
-                <div class="px-4 py-2.5 rounded-2xl crm-subtle border crm-border text-center flex-shrink-0">
-                    <div class="text-[10px] font-bold uppercase tracking-wider" style="color: var(--text-muted);">My Score</div>
-                    <div class="font-display font-extrabold text-xl text-[#365CF5]">{{ number_format($gamificationSummary['total_score'] ?? 0) }} <span class="text-xs font-semibold">pts</span></div>
-                </div>
-            @endif
         </div>
-
-        <!-- Earned Profile Badges, Titles & Rewards -->
-        @if(!empty($gamificationSummary) && ($gamificationSummary['earned_badges']->isNotEmpty() || $gamificationSummary['earned_titles']->isNotEmpty()))
-            <div class="mb-6 p-4 rounded-2xl crm-subtle border crm-border space-y-3">
-                <div class="flex items-center justify-between gap-2">
-                    <span class="text-xs font-display font-bold flex items-center gap-1.5">
-                        <i data-lucide="award" class="w-4 h-4 text-amber-500"></i> Earned Profile Badges &amp; Titles
-                    </span>
-                    <a href="{{ route('gamification.history') }}" class="text-xs font-semibold text-[#365CF5] hover:underline">Full History &rarr;</a>
-                </div>
-                <div class="flex flex-wrap gap-2">
-                    @foreach($gamificationSummary['earned_badges']->take(8) as $badge)
-                        <span class="crm-badge badge-amber gam-badge-art">
-                            <i data-lucide="{{ $badge['icon'] }}" class="w-3 h-3"></i> {{ $badge['name'] }}
-                        </span>
-                    @endforeach
-                </div>
-            </div>
-        @endif
 
         <form action="{{ route('profile.update') }}" method="POST" enctype="multipart/form-data" class="space-y-5">
             @csrf
@@ -93,7 +59,6 @@
                     <select id="theme_preference" name="theme_preference" class="crm-select">
                         <option value="light" {{ old('theme_preference', $user->theme_preference) === 'light' ? 'selected' : '' }}>Light Theme (Default)</option>
                         <option value="dark" {{ old('theme_preference', $user->theme_preference) === 'dark' ? 'selected' : '' }}>Dark Theme</option>
-                        <option value="gamification" {{ old('theme_preference', $user->theme_preference) === 'gamification' ? 'selected' : '' }}>Gamification Theme</option>
                     </select>
                 </div>
             </div>
@@ -144,8 +109,8 @@
                         Configured by Admin / Sales Head in Team &amp; User Management.
                     </p>
                 </div>
-                <span class="crm-badge {{ $user->isCloser() ? 'badge-purple' : 'badge-teal' }} self-start sm:self-auto">
-                    {{ $user->isCloser() ? 'Closer Shifts' : 'Booker Shifts' }}
+                <span class="crm-badge {{ $user->isAdmin() ? 'badge-blue' : 'badge-emerald' }} self-start sm:self-auto">
+                    {{ $user->isAdmin() ? 'Sales Head Day Shift' : 'Sales Person Day Shift' }}
                 </span>
             </div>
 

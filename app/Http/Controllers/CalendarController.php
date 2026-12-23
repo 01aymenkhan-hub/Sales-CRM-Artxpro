@@ -2,7 +2,6 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\CrmNotification;
 use App\Models\Meeting;
 use App\Models\User;
 use Carbon\Carbon;
@@ -15,7 +14,7 @@ class CalendarController extends Controller
     public function index(Request $request): View
     {
         $user = Auth::user();
-        $userTz = $user->timezone ?: 'UTC';
+        $userTz = $user->timezone ?: 'Asia/Karachi';
 
         $monthParam = $request->input('month', now($userTz)->format('Y-m'));
         try {
@@ -27,20 +26,27 @@ class CalendarController extends Controller
         $gridStart = $currentMonth->copy()->startOfWeek(Carbon::SUNDAY);
         $gridEnd = $currentMonth->copy()->endOfMonth()->endOfWeek(Carbon::SATURDAY);
 
-        $query = Meeting::with(['lead', 'closer', 'bookedBy', 'salesHead', 'attendance'])
+        $query = Meeting::with(['lead', 'salesPerson', 'closer', 'bookedBy', 'salesHead', 'attendance'])
             ->whereBetween('scheduled_start_utc', [
                 $gridStart->copy()->setTimezone('UTC'),
                 $gridEnd->copy()->setTimezone('UTC'),
             ]);
 
-        if ($user->isBooker()) {
-            $query->where('booked_by_id', $user->id);
-        } elseif ($user->isCloser()) {
-            $query->where('closer_id', $user->id);
+        if ($user->isSalesPerson()) {
+            $query->where(function ($q) use ($user) {
+                $q->where('sales_person_id', $user->id)
+                  ->orWhere('booked_by_id', $user->id)
+                  ->orWhere('closer_id', $user->id);
+            });
         }
 
-        if ($user->isAdmin() && $request->filled('closer_id')) {
-            $query->where('closer_id', $request->input('closer_id'));
+        if ($user->isAdmin() && $request->filled('sales_person_id')) {
+            $spId = (int) $request->input('sales_person_id');
+            $query->where(fn($q) => $q->where('sales_person_id', $spId)->orWhere('closer_id', $spId));
+        }
+
+        if ($request->filled('meeting_mode') && in_array($request->input('meeting_mode'), ['online', 'physical'], true)) {
+            $query->where('meeting_mode', $request->input('meeting_mode'));
         }
 
         if ($request->filled('status')) {
@@ -49,21 +55,10 @@ class CalendarController extends Controller
 
         $meetings = $query->orderBy('scheduled_start_utc', 'asc')->get();
 
-        // Defense-in-depth: keep join URLs out of Booker-facing calendar views & objects
-        $meetings->each(function (Meeting $m) use ($user) {
-            $m->setAttribute('has_zoom_link', !empty($m->zoom_join_url));
-            if (!$user->canJoinMeeting($m)) {
-                $m->setAttribute('zoom_join_url', null);
-                $m->setAttribute('zoom_start_url', null);
-            }
-        });
-
-        // Group meetings by date in the viewing user's local timezone
         $meetingsByDay = $meetings->groupBy(function (Meeting $m) use ($userTz) {
             return $m->scheduled_start_utc->copy()->setTimezone($userTz)->format('Y-m-d');
         });
 
-        // Build calendar weeks array
         $days = [];
         $cursor = $gridStart->copy();
         while ($cursor->lte($gridEnd)) {
@@ -79,17 +74,10 @@ class CalendarController extends Controller
         }
 
         $upcomingList = $meetings->filter(fn($m) => $m->scheduled_start_utc->gte(now()) && $m->status === 'confirmed')->take(8);
-        $closers = $user->isAdmin() ? User::whereHas('role', fn($q) => $q->where('name', 'closer'))->get() : collect();
-        $googleConnected = $user->isBooker() ? false : (bool) $user->calendarConnection;
-
-        // For Bookers, show their related meeting / schedule notifications directly inside the CRM Calendar
-        $bookerNotifications = $user->isBooker()
-            ? CrmNotification::where('user_id', $user->id)
-                ->whereIn('category', ['meetings', 'rescheduling', 'reminders'])
-                ->orderByDesc('created_at')
-                ->limit(10)
-                ->get()
+        $salesPersons = $user->isAdmin()
+            ? User::whereHas('role', fn($q) => $q->where('name', 'sales_person'))->orderBy('name')->get()
             : collect();
+        $googleConnected = (bool) $user->calendarConnection;
 
         return view('calendar.index', compact(
             'currentMonth',
@@ -97,9 +85,8 @@ class CalendarController extends Controller
             'meetings',
             'upcomingList',
             'userTz',
-            'closers',
-            'googleConnected',
-            'bookerNotifications'
+            'salesPersons',
+            'googleConnected'
         ));
     }
 }

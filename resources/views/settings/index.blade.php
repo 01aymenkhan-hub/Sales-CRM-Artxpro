@@ -2,7 +2,7 @@
 
 @section('title', 'Admin System Settings')
 @section('header_title', 'Centralized System Settings')
-@section('header_subtitle', 'Configure company defaults, scheduling rules, ownership timers, notifications, import limits & gamification')
+@section('header_subtitle', 'Configure Day-Shift hours, daily EOD report time, scheduling rules, ownership timers & notifications')
 
 @section('content')
 <div class="space-y-6 animate-fade-up">
@@ -73,7 +73,7 @@
 
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
-                        <label class="crm-label">Booker Ownership Rule (Days)</label>
+                        <label class="crm-label">Sales Person Ownership Rule (Days)</label>
                         <input type="number" min="7" max="365" name="lead_ownership_days" value="{{ $settings['lead_ownership_days'] }}" required class="crm-input">
                         <span class="text-[11px] block mt-1" style="color: var(--text-muted);">Default: 60 days (retained while active sales activity exists)</span>
                     </div>
@@ -81,6 +81,15 @@
                         <label class="crm-label">Not Interested Cooldown (Days)</label>
                         <input type="number" min="7" max="365" name="not_interested_days" value="{{ $settings['not_interested_days'] }}" required class="crm-input">
                         <span class="text-[11px] block mt-1" style="color: var(--text-muted);">Default: 60 days global prospecting restriction</span>
+                    </div>
+                    <div>
+                        <label class="crm-label">Daily Auto EOD Report Time (PKT)</label>
+                        <input type="time" name="daily_report_time" value="{{ $settings['daily_report_time'] ?? '18:30' }}" class="crm-input">
+                        <span class="text-[11px] block mt-1" style="color: var(--text-muted);">Default: 18:30 (6:30 PM PKT)</span>
+                    </div>
+                    <div>
+                        <label class="crm-label">Google Maps Places API Key</label>
+                        <input type="text" name="google_maps_api_key" value="{{ $settings['google_maps_api_key'] ?? '' }}" placeholder="AIzaSy... (Optional)" class="crm-input">
                     </div>
                 </div>
             </div>
@@ -92,8 +101,8 @@
                         <i data-lucide="bell-ring" class="w-5 h-5"></i>
                     </div>
                     <div>
-                        <h2 class="font-display font-bold text-base">Notifications & Gamification</h2>
-                        <p class="text-xs" style="color: var(--text-muted);">Automated reminders, email/in-app alerts & achievement unlocking</p>
+                        <h2 class="font-display font-bold text-base">Notifications &amp; Milestones</h2>
+                        <p class="text-xs" style="color: var(--text-muted);">Automated reminders, email/in-app alerts &amp; point-free achievement badges</p>
                     </div>
                 </div>
 
@@ -122,15 +131,15 @@
                 </div>
             </div>
 
-            <!-- Spreadsheet Import & ClickUp Integration Summary -->
+            <!-- Spreadsheet Import & Connected Integrations Summary -->
             <div class="crm-card p-6 space-y-4">
                 <div class="flex items-center gap-2.5 pb-3 border-b crm-border">
                     <div class="w-9 h-9 rounded-xl bg-[#F59E0B]/12 text-[#F59E0B] flex items-center justify-center">
                         <i data-lucide="file-spreadsheet" class="w-5 h-5"></i>
                     </div>
                     <div>
-                        <h2 class="font-display font-bold text-base">Import Security & Connected Apps</h2>
-                        <p class="text-xs" style="color: var(--text-muted);">CSV / XLS / XLSX limits, formula protection & ClickUp task automation</p>
+                        <h2 class="font-display font-bold text-base">Import Security &amp; Connected Apps</h2>
+                        <p class="text-xs" style="color: var(--text-muted);">CSV / XLS / XLSX limits, formula protection &amp; Slack team alerts</p>
                     </div>
                 </div>
 
@@ -147,8 +156,8 @@
 
                 <label class="flex items-center justify-between p-3 rounded-xl crm-subtle border crm-border cursor-pointer">
                     <div>
-                        <div class="text-sm font-semibold">Strict Formula & Macro Injection Protection</div>
-                        <div class="text-xs" style="color: var(--text-muted);">Read raw values only without evaluating formulas during import & CSV export</div>
+                        <div class="text-sm font-semibold">Strict Formula &amp; Macro Injection Protection</div>
+                        <div class="text-xs" style="color: var(--text-muted);">Read raw values only without evaluating formulas during import &amp; CSV export</div>
                     </div>
                     <input type="checkbox" name="import_formula_protection" value="1" {{ $settings['import_formula_protection'] === '1' ? 'checked' : '' }} class="w-4 h-4 rounded text-[#365CF5]">
                 </label>
@@ -156,31 +165,22 @@
                 <div class="p-3.5 rounded-xl crm-subtle border crm-border flex items-center justify-between gap-3">
                     <div class="min-w-0">
                         <div class="flex items-center gap-2">
-                            <span class="text-sm font-semibold">ClickUp Task Automation</span>
-                            @if($clickUpConnection && $clickUpConnection->isConnected())
-                                <span class="crm-badge badge-emerald">Connected</span>
-                            @elseif($clickUpConnection && $clickUpConnection->status === 'revoked')
-                                <span class="crm-badge badge-rose">Reconnect Required</span>
-                            @else
-                                <span class="crm-badge badge-amber">Not Connected</span>
-                            @endif
+                            <span class="text-sm font-semibold">Slack Shared Team Channel</span>
+                            <span class="crm-badge {{ !empty($slackConnected) ? 'badge-emerald' : 'badge-amber' }}">
+                                {{ !empty($slackConnected) ? 'Active' : 'Not Configured' }}
+                            </span>
                         </div>
                         <div class="text-xs mt-1 truncate" style="color: var(--text-muted);">
-                            @if($clickUpConnection && $clickUpConnection->isConnected())
-                                Workspace: {{ $clickUpConnection->workspace_name ?: 'Pending Selection' }}
-                                @if($clickUpConnection->list_name) · List: {{ $clickUpConnection->list_name }} @endif
-                            @else
-                                Configure OAuth 2.0, workspace hierarchy, user mapping & webhook sync in Integrations.
-                            @endif
+                            Meeting Scheduled, Reminders, Deals, Paid Ad Leads &amp; Daily EOD Report notifications.
                         </div>
                     </div>
-                    <a href="{{ route('integrations.index') }}#clickup-integration" class="btn-secondary text-xs flex-shrink-0">
+                    <a href="{{ route('integrations.index') }}" class="btn-secondary text-xs flex-shrink-0">
                         Configure &rarr;
                     </a>
                 </div>
 
                 <div class="text-xs pt-1" style="color: var(--text-muted);">
-                    Manage Google Calendar OAuth, Zoom Server-to-Server API, and ClickUp OAuth in <a href="{{ route('integrations.index') }}" class="text-[#365CF5] font-semibold hover:underline">Integrations &rarr;</a>
+                    Manage Google Calendar OAuth, Zoom, Slack, Google Maps Places, Paid Ads &amp; WhatsApp in <a href="{{ route('integrations.index') }}" class="text-[#365CF5] font-semibold hover:underline">Integrations &rarr;</a>
                 </div>
             </div>
         </div>

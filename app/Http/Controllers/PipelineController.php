@@ -6,7 +6,6 @@ use App\Models\Lead;
 use App\Models\PipelineStage;
 use App\Models\User;
 use App\Services\AuditService;
-use App\Services\ClickUpService;
 use App\Services\NotificationService;
 use App\Services\NotInterestedService;
 use Illuminate\Http\JsonResponse;
@@ -19,7 +18,6 @@ class PipelineController extends Controller
 {
     public function __construct(
         protected NotInterestedService $notInterestedService,
-        protected ClickUpService $clickUpService,
         protected NotificationService $notificationService
     ) {}
 
@@ -27,24 +25,21 @@ class PipelineController extends Controller
     {
         $user = Auth::user();
 
-        $query = Lead::with(['assignedBooker', 'assignedCloser', 'dealClosureRequests'])
+        $query = Lead::with(['assignedSalesPerson', 'service', 'dealClosureRequests'])
             ->whereNotIn('status', ['dnc']);
 
-        if ($user->isCloser()) {
-            $query->where('assigned_closer_id', $user->id);
+        if ($user->isSalesPerson()) {
+            $query->where(fn($q) => $q->where('assigned_sales_person_id', $user->id)->orWhere('assigned_booker_id', $user->id));
+        } elseif ($user->isAdmin() && $request->filled('sales_person_id')) {
+            $spId = (int) $request->input('sales_person_id');
+            $query->where(fn($q) => $q->where('assigned_sales_person_id', $spId)->orWhere('assigned_booker_id', $spId));
         }
 
-        // Filter by Closer (Admin only)
-        if ($user->isAdmin() && $request->filled('closer_id')) {
-            $query->where('assigned_closer_id', $request->input('closer_id'));
+        if ($request->filled('client_type') && in_array($request->input('client_type'), ['new_client', 'existing_client'], true)) {
+            $query->where('client_type', $request->input('client_type'));
         }
 
-        // Filter by Booker (Admin only)
-        if ($user->isAdmin() && $request->filled('booker_id')) {
-            $query->where('assigned_booker_id', $request->input('booker_id'));
-        }
-
-        $viewMode = $request->input('view', 'kanban'); // 'kanban' or 'table'
+        $viewMode = $request->input('view', 'kanban');
         $stages = PipelineStage::orderBy('sort_order')->get();
 
         if ($viewMode === 'table') {
@@ -53,11 +48,9 @@ class PipelineController extends Controller
             }
             $leads = $query->orderBy('updated_at', 'desc')->paginate(20)->withQueryString();
         } else {
-            // Group leads by stage for Kanban
             $allLeads = $query->orderBy('updated_at', 'desc')->get();
             $kanbanColumns = [];
             foreach ($stages as $stage) {
-                // Map slug to lead status
                 $statusKey = str_replace('-', '_', $stage->slug);
                 $kanbanColumns[$stage->slug] = [
                     'stage' => $stage,
@@ -68,15 +61,13 @@ class PipelineController extends Controller
             $leads = $kanbanColumns;
         }
 
-        $closers = $user->isAdmin() ? User::whereHas('role', fn($q) => $q->where('name', 'closer'))->get() : collect();
-        $bookers = $user->isAdmin() ? User::whereHas('role', fn($q) => $q->where('name', 'booker'))->get() : collect();
+        $salesPersons = $user->isAdmin()
+            ? User::whereHas('role', fn($q) => $q->where('name', 'sales_person'))->orderBy('name')->get()
+            : collect();
 
-        return view('pipeline.index', compact('leads', 'stages', 'viewMode', 'closers', 'bookers'));
+        return view('pipeline.index', compact('leads', 'stages', 'viewMode', 'salesPersons'));
     }
 
-    /**
-     * Update lead pipeline stage (AJAX or form POST)
-     */
     public function updateStage(Request $request, Lead $lead): JsonResponse|RedirectResponse
     {
         $user = Auth::user();
@@ -90,25 +81,21 @@ class PipelineController extends Controller
 
         $newStatus = str_replace('-', '_', $validated['status']);
 
-        // Terminal & compliance-locked leads cannot be moved out of DNC or Deal Won by non-Admins
         if (!$user->isAdmin() && in_array($lead->status, ['dnc', 'deal_won'], true)) {
             $msg = 'Leads in DNC or Deal Won status are locked and cannot be moved directly on the pipeline.';
-            if ($request->wantsJson()) {
-                return response()->json(['success' => false, 'message' => $msg], 403);
-            }
-            return back()->withErrors(['status' => $msg]);
+            return $request->wantsJson()
+                ? response()->json(['success' => false, 'message' => $msg], 403)
+                : back()->withErrors(['status' => $msg]);
         }
 
-        // Protection: Deal Won can ONLY be reached through Admin Deal Closure approval!
-        if ($newStatus === 'deal_won' && !$lead->alreadyClientRecord()->exists()) {
-            $msg = 'Cannot move directly to Deal Won: A Deal Closure Request must be submitted by the Closer and approved by Admin.';
-            if ($request->wantsJson()) {
-                return response()->json(['success' => false, 'message' => $msg], 422);
-            }
-            return back()->withErrors(['status' => $msg]);
+        // Strict Payment-Receipt Gate: Deal Won is ONLY achieved after attaching a Client Payment Receipt!
+        if ($newStatus === 'deal_won' && !$lead->dealClosureRequests()->won()->exists()) {
+            $msg = 'Cannot move directly to Deal Won: Submit the Deal and attach the Client Payment Receipt to officially close & win this deal.';
+            return $request->wantsJson()
+                ? response()->json(['success' => false, 'message' => $msg], 422)
+                : back()->withErrors(['status' => $msg]);
         }
 
-        // Strict allow-list against valid pipeline stages (block arbitrary strings & direct dnc bypass)
         $validPipelineStatuses = [
             'new', 'contacted', 'meeting_scheduled', 'meeting_completed', 'interested',
             'follow_up_required', 'demo_requested', 'demo_scheduled', 'proposal_requested',
@@ -116,10 +103,9 @@ class PipelineController extends Controller
         ];
         if (!in_array($newStatus, $validPipelineStatuses, true)) {
             $msg = 'Invalid pipeline stage selected.';
-            if ($request->wantsJson()) {
-                return response()->json(['success' => false, 'message' => $msg], 422);
-            }
-            return back()->withErrors(['status' => $msg]);
+            return $request->wantsJson()
+                ? response()->json(['success' => false, 'message' => $msg], 422)
+                : back()->withErrors(['status' => $msg]);
         }
 
         $oldStatus = $lead->status;
@@ -132,12 +118,6 @@ class PipelineController extends Controller
 
         AuditService::log('pipeline_stage_changed', $lead, ['status' => $oldStatus], ['status' => $newStatus], $user);
         $this->notificationService->notifyLeadStatusChanged($lead, $oldStatus, $newStatus, $user);
-
-        if (in_array($newStatus, ['demo_requested', 'proposal_requested'], true)) {
-            $this->clickUpService->dispatchEvent($newStatus, $lead, [
-                'notes' => 'Moved to ' . ucwords(str_replace('_', ' ', $newStatus)) . ' on Sales Pipeline by ' . $user->name,
-            ]);
-        }
 
         if ($request->wantsJson()) {
             return response()->json([

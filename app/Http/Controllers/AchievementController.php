@@ -21,40 +21,36 @@ class AchievementController extends Controller
     {
         $user = Auth::user();
 
-        // Automatically evaluate verified activity on view (never self-awarded manually)
         if (!$user->isAdmin()) {
             $this->achievementService->evaluateUser($user);
         }
 
         $showcase = $this->achievementService->getUserAchievementShowcase($user);
-        $celebrations = $this->achievementService->popUnseenCelebrations($user);
+        $celebrations = collect(); // Gamification celebration popups permanently removed
 
-        // Recent team-wide verified achievements (non-confidential)
         $recentTeamUnlocks = UserAchievement::with(['user.role', 'achievement'])
             ->orderBy('unlocked_at', 'desc')
             ->limit(12)
             ->get();
 
-        $allRules = $user->isAdmin() ? Achievement::orderBy('category')->orderBy('points')->get() : collect();
+        $allRules = $user->isAdmin()
+            ? Achievement::orderBy('display_order')->orderBy('id')->get()
+            : collect();
 
         return view('achievements.index', compact('showcase', 'celebrations', 'recentTeamUnlocks', 'allRules'));
     }
 
-    /**
-     * Admin can update achievement threshold or toggle active state
-     */
     public function updateRule(Request $request, Achievement $achievement): RedirectResponse
     {
         $user = Auth::user();
         if (!$user->isAdmin()) {
-            abort(403, 'Only Admin / Sales Head can manage achievement rules.');
+            abort(403, 'Only Sales Head can manage achievement rules.');
         }
 
         $validated = $request->validate([
             'title' => ['required', 'string', 'max:255'],
             'description' => ['required', 'string', 'max:500'],
             'threshold_value' => ['required', 'numeric', 'min:1'],
-            'points' => ['required', 'integer', 'min:0', 'max:50000'],
             'icon' => ['nullable', 'string', 'max:50'],
             'color' => ['nullable', 'string', 'max:30'],
             'profile_title' => ['nullable', 'string', 'max:120'],
@@ -62,13 +58,13 @@ class AchievementController extends Controller
             'is_active' => ['nullable', 'boolean'],
         ]);
 
-        $old = $achievement->only(['title', 'threshold_value', 'points', 'icon', 'color', 'profile_title', 'reward_label', 'is_active']);
+        $old = $achievement->only(['title', 'threshold_value', 'icon', 'color', 'profile_title', 'reward_label', 'is_active']);
 
         $achievement->update([
             'title' => trim($validated['title']),
             'description' => trim($validated['description']),
             'threshold_value' => $validated['threshold_value'],
-            'points' => (int) $validated['points'],
+            'points' => 0,
             'icon' => !empty($validated['icon']) ? $validated['icon'] : $achievement->icon,
             'color' => !empty($validated['color']) ? $validated['color'] : $achievement->color,
             'profile_title' => array_key_exists('profile_title', $validated) ? (trim((string) $validated['profile_title']) ?: null) : $achievement->profile_title,
@@ -78,10 +74,8 @@ class AchievementController extends Controller
             'updated_by' => $user->id,
         ]);
 
-        $new = $achievement->only(array_keys($old));
-        app(\App\Services\GamificationService::class)->logRuleRevision('achievement', $achievement->id, 'updated', $user, $old, $new);
-        AuditService::log('achievement_rule_updated', $achievement, $old, $new, $user);
+        AuditService::log('achievement_rule_updated', $achievement, $old, $achievement->only(array_keys($old)), $user);
 
-        return back()->with('success', "Achievement rule '{$achievement->title}' updated (historical unlocks preserved).");
+        return back()->with('success', "Milestone rule '{$achievement->title}' updated.");
     }
 }

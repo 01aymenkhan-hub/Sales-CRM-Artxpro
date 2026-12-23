@@ -2,18 +2,19 @@
 
 namespace App\Http\Controllers;
 
+use App\Jobs\SendMeetingInvitationEmailsJob;
 use App\Models\Lead;
 use App\Models\Meeting;
 use App\Models\MeetingAttendance;
+use App\Models\MeetingInvitee;
 use App\Models\SystemSetting;
 use App\Models\User;
-use App\Services\AlreadyClientService;
 use App\Services\AuditService;
-use App\Services\ClickUpService;
 use App\Services\CloserAvailabilityService;
 use App\Services\DncService;
 use App\Services\GoogleCalendarService;
 use App\Services\NotificationService;
+use App\Services\SlackService;
 use App\Services\ZoomService;
 use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
@@ -28,60 +29,63 @@ class FollowUpMeetingController extends Controller
         protected CloserAvailabilityService $availabilityService,
         protected ZoomService $zoomService,
         protected GoogleCalendarService $googleCalendarService,
-        protected ClickUpService $clickUpService,
         protected NotificationService $notificationService,
         protected DncService $dncService,
-        protected AlreadyClientService $alreadyClientService
+        protected SlackService $slackService
     ) {}
 
     public function create(Lead $lead): View
     {
         $user = Auth::user();
-        if (!$user->isCloser() && !$user->isAdmin()) {
-            abort(403);
+        if (!$user->canAccessLead($lead)) {
+            abort(403, 'You are not assigned to this lead.');
         }
 
-        if ($user->isCloser() && $lead->assigned_closer_id !== $user->id) {
-            abort(403, 'You are not assigned to this client.');
-        }
-
-        $defaultDuration = (int)SystemSetting::get('default_meeting_duration', '60');
+        $defaultDuration = (int) SystemSetting::get('default_meeting_duration', '60');
         $timezones = \DateTimeZone::listIdentifiers();
+        $salesHeads = $this->availabilityService->getAllActiveSalesHeads();
+        $googleMapsApiKey = trim((string) (SystemSetting::get('google_maps_api_key') ?: config('services.google_maps.api_key', '')));
 
-        return view('meetings.followup_create', compact('lead', 'defaultDuration', 'timezones'));
+        return view('meetings.followup_create', compact('lead', 'defaultDuration', 'timezones', 'salesHeads', 'googleMapsApiKey'));
     }
 
     public function store(Request $request, Lead $lead): RedirectResponse
     {
         $user = Auth::user();
-        if (!$user->isCloser() && !$user->isAdmin()) {
-            abort(403);
-        }
-
-        if ($user->isCloser() && (int) $lead->assigned_closer_id !== (int) $user->id) {
-            abort(403, 'Unauthorized: You are not assigned to this client.');
+        if (!$user->canAccessLead($lead)) {
+            abort(403, 'Unauthorized: You are not assigned to this lead.');
         }
 
         if ($lead->isDnc() || $this->dncService->findDncMatch($lead->phone_normalized ?: $lead->phone, $lead->email, $lead->website)) {
-            return back()->withInput()->withErrors(['meeting_time' => 'Cannot book follow-up: Client is in Global DNC Registry.']);
-        }
-        if ($lead->isAlreadyClient() || $this->alreadyClientService->findAlreadyClientMatch($lead->phone_normalized ?: $lead->phone, $lead->email, $lead->website)) {
-            return back()->withInput()->withErrors(['meeting_time' => 'Cannot book follow-up: Client has already purchased a deal.']);
+            return back()->withInput()->withErrors(['meeting_time' => 'Cannot book follow-up: Contact is in Global DNC Registry.']);
         }
         if ($lead->isUnderNotInterestedRestriction()) {
-            return back()->withInput()->withErrors(['meeting_time' => 'Cannot book follow-up: Client is currently restricted under Not Interested.']);
+            return back()->withInput()->withErrors(['meeting_time' => 'Cannot book follow-up: Contact is under a Not Interested hold.']);
         }
 
         $validated = $request->validate([
+            'meeting_mode' => ['required', 'in:online,physical'],
             'meeting_date' => ['required', 'date_format:Y-m-d'],
             'meeting_time' => ['required', 'date_format:H:i'],
+            'duration_minutes' => ['nullable', 'integer', 'min:15', 'max:240'],
             'client_timezone' => ['required', 'string', 'timezone:all'],
+            'sales_head_id' => ['nullable', 'exists:users,id'],
             'meeting_type' => ['required', 'in:demo,proposal,negotiation,follow_up'],
             'agenda' => ['required', 'string'],
             'notes' => ['nullable', 'string'],
+            'location_address' => ['required_if:meeting_mode,physical', 'nullable', 'string', 'max:500'],
+            'location_details' => ['nullable', 'string', 'max:255'],
+            'location_place_id' => ['nullable', 'string', 'max:255'],
+            'location_lat' => ['nullable', 'numeric', 'between:-90,90'],
+            'location_lng' => ['nullable', 'numeric', 'between:-180,180'],
+            'location_maps_url' => ['nullable', 'url', 'max:1000'],
+            'invitees' => ['nullable', 'array', 'max:15'],
+            'invitees.*.email' => ['nullable', 'email', 'max:255'],
+            'invitees.*.name' => ['nullable', 'string', 'max:150'],
+            'invitees.*.role_label' => ['nullable', 'string', 'max:80'],
         ]);
 
-        $duration = (int)SystemSetting::get('default_meeting_duration', '60');
+        $duration = (int) ($validated['duration_minutes'] ?? SystemSetting::get('default_meeting_duration', '60'));
         $clientTime = Carbon::parse($validated['meeting_date'] . ' ' . $validated['meeting_time'], $validated['client_timezone']);
         $startUtc = $clientTime->copy()->setTimezone('UTC');
         $endUtc = $startUtc->copy()->addMinutes($duration);
@@ -90,25 +94,55 @@ class FollowUpMeetingController extends Controller
             return back()->withInput()->withErrors(['meeting_time' => 'Meeting date and time cannot be in the past.']);
         }
 
-        // Check Closer's own availability
-        $closer = $user->isCloser() ? $user : ($lead->assignedCloser ?? $user);
-        $salesHead = User::whereHas('role', fn($q) => $q->where('name', 'admin'))->where('status', 'active')->first();
+        $salesHead = !empty($validated['sales_head_id'])
+            ? User::with('role')->find($validated['sales_head_id'])
+            : $this->availabilityService->getActiveSalesHead();
 
+        if (!$salesHead) {
+            return back()->withInput()->withErrors(['sales_head_id' => 'An active Sales Head is mandatory for every meeting.']);
+        }
+
+        $salesPerson = $user->isSalesPerson() ? $user : ($lead->assignedSalesPerson ?? $user);
+        $mapsUrl = $validated['meeting_mode'] === 'physical'
+            ? (!empty($validated['location_maps_url']) ? trim($validated['location_maps_url']) : Meeting::buildGoogleMapsUrl(
+                $validated['location_address'] ?? null,
+                $validated['location_place_id'] ?? null,
+                isset($validated['location_lat']) ? (float) $validated['location_lat'] : null,
+                isset($validated['location_lng']) ? (float) $validated['location_lng'] : null
+            ))
+            : null;
+
+        $conflictError = null;
         $meeting = DB::transaction(function () use (
-            $lead, $closer, $salesHead, $startUtc, $endUtc, $duration, $validated, $user
+            $lead, $salesPerson, $salesHead, $startUtc, $endUtc, $duration, $validated, $mapsUrl, $user, &$conflictError
         ) {
-            // Lock Closer row to prevent concurrent double-booking
-            User::whereKey($closer->id)->lockForUpdate()->first();
+            User::whereKey($salesHead->id)->lockForUpdate()->first();
+            if ($salesPerson->id !== $salesHead->id) {
+                User::whereKey($salesPerson->id)->lockForUpdate()->first();
+            }
 
-            if (!$this->availabilityService->isCloserAvailable($closer, $startUtc, $endUtc)) {
+            if ($msg = $this->availabilityService->hasHardSchedulingConflict($salesHead, $startUtc, $endUtc)) {
+                $conflictError = $msg;
+                return null;
+            }
+            if ($salesPerson->id !== $salesHead->id && ($msg = $this->availabilityService->hasHardSchedulingConflict($salesPerson, $startUtc, $endUtc))) {
+                $conflictError = $msg;
                 return null;
             }
 
             $meeting = Meeting::create([
                 'lead_id' => $lead->id,
-                'booked_by_id' => $lead->assigned_booker_id ?? $user->id, // Preserves original Booker attribution!
-                'closer_id' => $closer->id,
-                'sales_head_id' => $salesHead?->id,
+                'booked_by_id' => $user->id,
+                'sales_person_id' => $salesPerson->isSalesPerson() ? $salesPerson->id : null,
+                'closer_id' => $salesPerson->id,
+                'sales_head_id' => $salesHead->id,
+                'meeting_mode' => $validated['meeting_mode'],
+                'location_address' => $validated['meeting_mode'] === 'physical' ? trim((string) $validated['location_address']) : null,
+                'location_details' => $validated['meeting_mode'] === 'physical' && !empty($validated['location_details']) ? trim((string) $validated['location_details']) : null,
+                'location_place_id' => $validated['meeting_mode'] === 'physical' ? ($validated['location_place_id'] ?? null) : null,
+                'location_lat' => $validated['meeting_mode'] === 'physical' ? ($validated['location_lat'] ?? null) : null,
+                'location_lng' => $validated['meeting_mode'] === 'physical' ? ($validated['location_lng'] ?? null) : null,
+                'location_maps_url' => $mapsUrl,
                 'title' => ucfirst($validated['meeting_type']) . ' Meeting: ' . $lead->business_name,
                 'agenda' => $validated['agenda'],
                 'notes' => $validated['notes'] ?? null,
@@ -116,12 +150,25 @@ class FollowUpMeetingController extends Controller
                 'scheduled_end_utc' => $endUtc,
                 'duration_minutes' => $duration,
                 'client_timezone' => $validated['client_timezone'],
-                'closer_timezone' => $closer->timezone ?: 'UTC',
+                'closer_timezone' => $salesPerson->timezone ?: 'Asia/Karachi',
                 'status' => 'confirmed',
                 'is_first_meeting' => false,
             ]);
 
-            // Update lead status to reflect scheduled activity
+            foreach (($validated['invitees'] ?? []) as $inv) {
+                $email = strtolower(trim((string) ($inv['email'] ?? '')));
+                if ($email === '') {
+                    continue;
+                }
+                MeetingInvitee::firstOrCreate(
+                    ['meeting_id' => $meeting->id, 'email' => $email],
+                    [
+                        'name' => !empty($inv['name']) ? trim((string) $inv['name']) : null,
+                        'role_label' => !empty($inv['role_label']) ? trim((string) $inv['role_label']) : 'Team Member',
+                    ]
+                );
+            }
+
             $statusMap = [
                 'demo' => 'demo_scheduled',
                 'proposal' => 'proposal_sent',
@@ -133,7 +180,6 @@ class FollowUpMeetingController extends Controller
                 'next_follow_up_date' => $startUtc,
             ]);
 
-            // Create initial PENDING attendance record (never falsely counted as meeting_held before the meeting occurs)
             MeetingAttendance::create([
                 'meeting_id' => $meeting->id,
                 'overall_status' => 'pending',
@@ -145,7 +191,7 @@ class FollowUpMeetingController extends Controller
 
             AuditService::log('followup_meeting_booked', $meeting, null, [
                 'lead' => $lead->business_name,
-                'closer' => $closer->name,
+                'mode' => $meeting->meeting_mode,
                 'type' => $validated['meeting_type'],
                 'start_utc' => $startUtc->toIso8601String(),
             ], $user);
@@ -154,28 +200,17 @@ class FollowUpMeetingController extends Controller
         });
 
         if (!$meeting) {
-            return back()->withInput()->withErrors(['meeting_time' => 'You are not available during this time slot (outside working hours, break time, or existing conflicting meeting).']);
+            return back()->withInput()->withErrors(['meeting_time' => $conflictError ?: 'Selected time slot has a scheduling conflict.']);
         }
 
-        // Fail-safe integrations
-        $this->zoomService->createMeeting($meeting);
+        if ($meeting->isOnline()) {
+            $this->zoomService->createMeeting($meeting);
+        }
         $this->googleCalendarService->syncMeeting($meeting);
-        $this->clickUpService->dispatchEvent('followup_meeting_scheduled', $meeting);
         $this->notificationService->notifyMeetingScheduled($meeting);
+        $this->slackService->notifyMeetingScheduled($meeting);
+        SendMeetingInvitationEmailsJob::dispatch($meeting->id);
 
-        app(\App\Services\GamificationService::class)->recordEvent(
-            $user->isCloser() ? $user : $closer,
-            'followup_meeting_booked',
-            "followup_meeting_booked:{$meeting->id}",
-            "Scheduled " . ucfirst($validated['meeting_type']) . " follow-up meeting for {$lead->business_name}",
-            [
-                'subject_type' => Meeting::class,
-                'subject_id' => $meeting->id,
-                'lead_id' => $lead->id,
-                'metadata' => ['meeting_type' => $validated['meeting_type']],
-            ]
-        );
-
-        return redirect()->route('meetings.show', $meeting->id)->with('success', 'Follow-up meeting booked successfully.');
+        return redirect()->route('meetings.show', $meeting->id)->with('success', 'Follow-up meeting booked and email invitations sent!');
     }
 }

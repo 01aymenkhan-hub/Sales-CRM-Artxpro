@@ -6,44 +6,50 @@ use App\Http\Controllers\AuditLogController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\CalendarController;
 use App\Http\Controllers\CallingBoardController;
-use App\Http\Controllers\ClickUpController;
+use App\Http\Controllers\ClientProjectController;
+use App\Http\Controllers\DailyReportController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\DealClosureController;
 use App\Http\Controllers\DncController;
 use App\Http\Controllers\DocumentController;
 use App\Http\Controllers\FollowUpMeetingController;
-use App\Http\Controllers\GamificationController;
 use App\Http\Controllers\IntegrationController;
 use App\Http\Controllers\LeadController;
+use App\Http\Controllers\LeadDistributionController;
 use App\Http\Controllers\LeadImportController;
 use App\Http\Controllers\LeaderboardController;
 use App\Http\Controllers\MeetingController;
-use App\Http\Controllers\MeetingQualificationController;
 use App\Http\Controllers\NotificationController;
 use App\Http\Controllers\PerformanceController;
 use App\Http\Controllers\PipelineController;
 use App\Http\Controllers\ReportController;
 use App\Http\Controllers\ReschedulingController;
+use App\Http\Controllers\ServiceController;
 use App\Http\Controllers\SettingsController;
 use App\Http\Controllers\TargetController;
 use App\Http\Controllers\TeamHubController;
 use App\Http\Controllers\UserManagementController;
+use App\Http\Controllers\WhatsAppController;
 use Illuminate\Support\Facades\Route;
 
 // Guest Routes
 Route::get('/', [AuthController::class, 'home'])->name('home');
-
 Route::get('/login', [AuthController::class, 'showLogin'])->name('login');
 Route::post('/login', [AuthController::class, 'login'])->name('login.post')->middleware('throttle:15,1');
 Route::post('/logout', [AuthController::class, 'logout'])->name('logout');
 
-// Theme Switcher (Available to authenticated and guest users)
+// Theme Switcher (Light / Dark only)
 Route::post('/theme/toggle', [AuthController::class, 'toggleTheme'])->name('theme.toggle');
 
-// Inbound ClickUp Webhook Endpoint (CSRF-exempt in bootstrap/app.php, verified via HMAC-SHA256 X-Signature)
-Route::post('/webhooks/clickup', [ClickUpController::class, 'handleWebhook'])->name('webhooks.clickup')->middleware('throttle:120,1');
+// Public Webhooks (CSRF-exempt in bootstrap/app.php)
+Route::get('/webhooks/whatsapp', [WhatsAppController::class, 'webhookVerify'])->name('webhooks.whatsapp.verify');
+Route::post('/webhooks/whatsapp', [WhatsAppController::class, 'webhookReceive'])->name('webhooks.whatsapp.receive')->middleware('throttle:180,1');
+Route::get('/webhooks/leads/meta', [LeadDistributionController::class, 'metaWebhookVerify'])->name('webhooks.leads.meta.verify');
+Route::post('/webhooks/leads/meta', [LeadDistributionController::class, 'metaWebhookReceive'])->name('webhooks.leads.meta.receive')->middleware('throttle:120,1');
+Route::post('/webhooks/leads/google', [LeadDistributionController::class, 'googleWebhookReceive'])->name('webhooks.leads.google.receive')->middleware('throttle:120,1');
+Route::post('/webhooks/leads/generic', [LeadDistributionController::class, 'genericWebhookReceive'])->name('webhooks.leads.generic.receive')->middleware('throttle:120,1');
 
-// Authenticated Routes (enforce active account status globally on every authenticated request)
+// Authenticated Routes (2 Roles: Sales Head [admin] & Sales Person [sales_person])
 Route::middleware(['auth', 'active'])->group(function () {
     Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');
 
@@ -52,7 +58,7 @@ Route::middleware(['auth', 'active'])->group(function () {
     Route::put('/profile', [AuthController::class, 'updateProfile'])->name('profile.update');
     Route::get('/users/{user}/avatar', [AuthController::class, 'showAvatar'])->name('users.avatar');
 
-    // Performance, Targets, Achievements, Leaderboard & Team Hub
+    // Performance, Targets, Point-Free Achievements, Leaderboard & Team Hub
     Route::get('/my-performance', [PerformanceController::class, 'index'])->name('performance.index');
     Route::get('/leaderboard', [LeaderboardController::class, 'index'])->name('leaderboard.index');
     Route::post('/leaderboard/snapshot', [LeaderboardController::class, 'captureSnapshot'])->name('leaderboard.snapshot')->middleware('role:admin');
@@ -64,25 +70,6 @@ Route::middleware(['auth', 'active'])->group(function () {
 
     Route::get('/achievements', [AchievementController::class, 'index'])->name('achievements.index');
     Route::put('/achievements/{achievement}/rule', [AchievementController::class, 'updateRule'])->name('achievements.rule.update')->middleware('role:admin');
-
-    // Gamification Hub, Missions, Activity Calendar, Points History & Admin Gamification Settings
-    Route::get('/gamification/history', [GamificationController::class, 'history'])->name('gamification.history');
-    Route::get('/gamification/missions/{mission}', [GamificationController::class, 'missionDetail'])->name('gamification.missions.show');
-    Route::get('/gamification/calendar', [GamificationController::class, 'calendarData'])->name('gamification.calendar');
-    Route::middleware(['role:admin'])->prefix('gamification/settings')->name('gamification.settings.')->group(function () {
-        Route::get('/', [GamificationController::class, 'settings'])->name('index');
-        Route::post('/seed-defaults', [GamificationController::class, 'seedDefaults'])->name('seed_defaults');
-        Route::post('/levels', [GamificationController::class, 'storeLevel'])->name('levels.store');
-        Route::put('/levels/{level}', [GamificationController::class, 'updateLevel'])->name('levels.update');
-        Route::delete('/levels/{level}', [GamificationController::class, 'destroyLevel'])->name('levels.destroy');
-        Route::post('/point-rules', [GamificationController::class, 'storePointRule'])->name('point_rules.store');
-        Route::put('/point-rules/{rule}', [GamificationController::class, 'updatePointRule'])->name('point_rules.update');
-        Route::post('/missions', [GamificationController::class, 'storeMission'])->name('missions.store');
-        Route::put('/missions/{mission}', [GamificationController::class, 'updateMission'])->name('missions.update');
-        Route::delete('/missions/{mission}', [GamificationController::class, 'destroyMission'])->name('missions.destroy');
-        Route::post('/achievements', [GamificationController::class, 'storeAchievement'])->name('achievements.store');
-    });
-    Route::get('/gamification-settings', [GamificationController::class, 'settings'])->name('gamification.settings')->middleware('role:admin');
 
     Route::get('/team-hub', [TeamHubController::class, 'index'])->name('team_hub.index');
     Route::post('/team-hub/announcements', [TeamHubController::class, 'storeAnnouncement'])->name('team_hub.announcements.store')->middleware('role:admin');
@@ -104,35 +91,30 @@ Route::middleware(['auth', 'active'])->group(function () {
     Route::delete('/notifications/push/subscriptions/{subscription}', [NotificationController::class, 'destroyPushSubscription'])->name('notifications.push.destroy');
     Route::post('/notifications/test', [NotificationController::class, 'sendTest'])->name('notifications.test')->middleware('throttle:10,1');
 
-    // Integrations & Google Calendar OAuth
+    // Integrations (Google Calendar for BOTH roles; Zoom, Slack, Google Maps & Paid Ads for Sales Head)
     Route::get('/integrations', [IntegrationController::class, 'index'])->name('integrations.index');
     Route::get('/integrations/google/connect', [IntegrationController::class, 'connectGoogle'])->name('integrations.google.connect');
     Route::get('/integrations/google/callback', [IntegrationController::class, 'googleCallback'])->name('integrations.google.callback');
     Route::post('/integrations/google/disconnect', [IntegrationController::class, 'disconnectGoogle'])->name('integrations.google.disconnect');
-    Route::post('/integrations/settings', [IntegrationController::class, 'updateSettings'])->name('integrations.settings.update')->middleware('role:admin');
 
-    // Admin-Only Zoom Server-to-Server OAuth Controls
-    Route::middleware(['role:admin'])->prefix('integrations/zoom')->name('integrations.zoom.')->group(function () {
-        Route::post('/connect', [IntegrationController::class, 'connectZoom'])->name('connect');
-        Route::post('/test', [IntegrationController::class, 'testZoom'])->name('test');
-        Route::post('/disconnect', [IntegrationController::class, 'disconnectZoom'])->name('disconnect');
+    Route::middleware(['role:admin'])->group(function () {
+        Route::post('/integrations/settings', [IntegrationController::class, 'updateSettings'])->name('integrations.settings.update');
+        Route::post('/integrations/zoom/connect', [IntegrationController::class, 'connectZoom'])->name('integrations.zoom.connect');
+        Route::post('/integrations/zoom/test', [IntegrationController::class, 'testZoom'])->name('integrations.zoom.test');
+        Route::post('/integrations/zoom/disconnect', [IntegrationController::class, 'disconnectZoom'])->name('integrations.zoom.disconnect');
+        Route::post('/integrations/slack', [IntegrationController::class, 'updateSlack'])->name('integrations.slack.update');
+        Route::post('/integrations/slack/test', [IntegrationController::class, 'testSlack'])->name('integrations.slack.test');
+        Route::post('/integrations/google-maps', [IntegrationController::class, 'updateGoogleMaps'])->name('integrations.maps.update');
+        Route::post('/integrations/ad-sources/{adLeadSource}', [IntegrationController::class, 'updateAdSource'])->name('integrations.ad_sources.update');
     });
 
-    // Admin-Only ClickUp OAuth 2.0, Hierarchy, Task Automation & User Mapping Routes
-    Route::middleware(['role:admin'])->prefix('integrations/clickup')->name('integrations.clickup.')->group(function () {
-        Route::get('/connect', [ClickUpController::class, 'connect'])->name('connect');
-        Route::get('/callback', [ClickUpController::class, 'callback'])->name('callback');
-        Route::post('/disconnect', [ClickUpController::class, 'disconnect'])->name('disconnect');
-        Route::post('/test', [ClickUpController::class, 'testConnection'])->name('test');
-        Route::get('/hierarchy', [ClickUpController::class, 'fetchHierarchy'])->name('hierarchy');
-        Route::post('/config', [ClickUpController::class, 'saveConfiguration'])->name('config');
-        Route::post('/webhook/register', [ClickUpController::class, 'registerWebhook'])->name('webhook.register');
-        Route::post('/user-mappings', [ClickUpController::class, 'saveUserMappings'])->name('user_mappings');
-        Route::post('/syncs/{sync}/retry', [ClickUpController::class, 'retrySync'])->name('retry');
-    });
+    // Dynamic Services Catalog (Manageable by BOTH Sales Head & Sales Person)
+    Route::get('/services', [ServiceController::class, 'index'])->name('services.index');
+    Route::post('/services', [ServiceController::class, 'store'])->name('services.store');
+    Route::put('/services/{service}', [ServiceController::class, 'update'])->name('services.update');
 
-    // Booker Kanban Calling Board (Asana-inspired drag-and-drop & right-side details panel)
-    Route::middleware(['role:admin,booker'])->prefix('calling-board')->name('calling_board.')->group(function () {
+    // Calling Board (Sales Head & Sales Person)
+    Route::prefix('calling-board')->name('calling_board.')->group(function () {
         Route::get('/', [CallingBoardController::class, 'index'])->name('index');
         Route::get('/leads/{lead}', [CallingBoardController::class, 'showLead'])->name('lead.show');
         Route::post('/leads/{lead}/move', [CallingBoardController::class, 'moveLead'])->name('lead.move');
@@ -140,7 +122,6 @@ Route::middleware(['auth', 'active'])->group(function () {
         Route::post('/leads/{lead}/log-call', [CallingBoardController::class, 'logCall'])->name('lead.log_call');
         Route::post('/leads/{lead}/phone-copy', [CallingBoardController::class, 'logPhoneCopy'])->name('lead.phone_copy');
 
-        // Admin / Sales Head Column Management (Add, Rename, Reorder)
         Route::middleware(['role:admin'])->group(function () {
             Route::post('/columns', [CallingBoardController::class, 'storeColumn'])->name('columns.store');
             Route::put('/columns/{column}', [CallingBoardController::class, 'updateColumn'])->name('columns.update');
@@ -150,8 +131,8 @@ Route::middleware(['auth', 'active'])->group(function () {
 
     // Leads Management
     Route::get('/leads', [LeadController::class, 'index'])->name('leads.index');
-    Route::get('/leads/create', [LeadController::class, 'create'])->name('leads.create')->middleware('role:admin,booker');
-    Route::post('/leads', [LeadController::class, 'store'])->name('leads.store')->middleware('role:admin,booker');
+    Route::get('/leads/create', [LeadController::class, 'create'])->name('leads.create');
+    Route::post('/leads', [LeadController::class, 'store'])->name('leads.store');
     Route::get('/leads/{lead}', [LeadController::class, 'show'])->name('leads.show');
     Route::get('/leads/{lead}/edit', [LeadController::class, 'edit'])->name('leads.edit');
     Route::put('/leads/{lead}', [LeadController::class, 'update'])->name('leads.update');
@@ -160,64 +141,102 @@ Route::middleware(['auth', 'active'])->group(function () {
     Route::post('/leads/{lead}/documents', [DocumentController::class, 'store'])->name('leads.documents.store');
     Route::post('/follow-ups/{followUp}/complete', [LeadController::class, 'completeFollowUp'])->name('followups.complete');
 
-    // Spreadsheet Lead Import (CSV, XLS, XLSX)
-    Route::get('/lead-import', [LeadImportController::class, 'index'])->name('leads.import')->middleware('role:admin,booker');
-    Route::post('/lead-import/direct', [LeadImportController::class, 'directImport'])->name('leads.import.direct')->middleware('role:admin,booker');
-    Route::get('/lead-import/sample-excel', [LeadImportController::class, 'downloadSampleExcel'])->name('leads.import.sample')->middleware('role:admin,booker');
-    Route::post('/lead-import/preview', [LeadImportController::class, 'preview'])->name('leads.import.preview')->middleware('role:admin,booker');
-    Route::post('/lead-import/sheet', [LeadImportController::class, 'selectSheet'])->name('leads.import.sheet')->middleware('role:admin,booker');
-    Route::post('/lead-import/process', [LeadImportController::class, 'process'])->name('leads.import.process')->middleware('role:admin,booker');
-    Route::get('/lead-import/batch/{batch}', [LeadImportController::class, 'showBatch'])->name('leads.import.batch')->middleware('role:admin,booker');
-    Route::get('/lead-import/batch/{batch}/errors', [LeadImportController::class, 'downloadErrorReport'])->name('leads.import.errors')->middleware('role:admin,booker');
+    // Paid Ads & Lead Distribution Pool (Sales Head Only)
+    Route::middleware(['role:admin'])->prefix('lead-distribution')->name('leads.')->group(function () {
+        Route::get('/', [LeadDistributionController::class, 'index'])->name('distribution');
+        Route::post('/equal', [LeadDistributionController::class, 'distributeEqual'])->name('distribution.equal');
+        Route::post('/specific', [LeadDistributionController::class, 'assignSpecific'])->name('distribution.specific');
+        Route::post('/simulate', [LeadDistributionController::class, 'simulateAdLead'])->name('distribution.simulate');
+    });
+
+    // Spreadsheet Lead Import (Day-Shift CSV, XLS, XLSX)
+    Route::get('/lead-import', [LeadImportController::class, 'index'])->name('leads.import');
+    Route::post('/lead-import/direct', [LeadImportController::class, 'directImport'])->name('leads.import.direct');
+    Route::get('/lead-import/sample-excel', [LeadImportController::class, 'downloadSampleExcel'])->name('leads.import.sample');
+    Route::post('/lead-import/preview', [LeadImportController::class, 'preview'])->name('leads.import.preview');
+    Route::post('/lead-import/sheet', [LeadImportController::class, 'selectSheet'])->name('leads.import.sheet');
+    Route::post('/lead-import/process', [LeadImportController::class, 'process'])->name('leads.import.process');
+    Route::get('/lead-import/batch/{batch}', [LeadImportController::class, 'showBatch'])->name('leads.import.batch');
+    Route::get('/lead-import/batch/{batch}/errors', [LeadImportController::class, 'downloadErrorReport'])->name('leads.import.errors');
 
     // Global DNC Registry
     Route::get('/dnc', [DncController::class, 'index'])->name('dnc.index');
     Route::post('/dnc', [DncController::class, 'store'])->name('dnc.store');
     Route::post('/dnc/{record}/remove', [DncController::class, 'remove'])->name('dnc.remove')->middleware('role:admin');
 
-    // Global Already Clients Registry
+    // Already Clients & Owner-Only Cross-Sell
     Route::get('/already-clients', [AlreadyClientController::class, 'index'])->name('already_clients.index');
     Route::get('/already-clients/{alreadyClient}', [AlreadyClientController::class, 'show'])->name('already_clients.show');
+    Route::post('/already-clients/{alreadyClient}/approach-service', [AlreadyClientController::class, 'approachService'])->name('already_clients.approach');
 
-    // Meetings Management
+    // Client Projects & Post-Close Delivery Workspace
+    Route::prefix('projects')->name('projects.')->group(function () {
+        Route::get('/', [ClientProjectController::class, 'index'])->name('index');
+        Route::get('/{project}', [ClientProjectController::class, 'show'])->name('show');
+        Route::put('/{project}', [ClientProjectController::class, 'update'])->name('update');
+        Route::post('/{project}/milestones', [ClientProjectController::class, 'storeMilestone'])->name('milestones.store');
+        Route::put('/{project}/milestones/{milestone}', [ClientProjectController::class, 'updateMilestone'])->name('milestones.update');
+        Route::post('/{project}/updates', [ClientProjectController::class, 'storeUpdate'])->name('updates.store');
+    });
+
+    // Meetings Management (Online + Physical + Mandatory Sales Head + External Invitees)
     Route::get('/meetings', [MeetingController::class, 'index'])->name('meetings.index');
-    Route::get('/meetings/create', [MeetingController::class, 'create'])->name('meetings.create')->middleware('role:admin,booker');
-    Route::post('/meetings', [MeetingController::class, 'store'])->name('meetings.store')->middleware('role:admin,booker');
+    Route::get('/meetings/create', [MeetingController::class, 'create'])->name('meetings.create');
+    Route::post('/meetings', [MeetingController::class, 'store'])->name('meetings.store');
     Route::post('/meetings/check-availability', [MeetingController::class, 'checkAvailability'])->name('meetings.check_availability');
     Route::get('/meetings/{meeting}', [MeetingController::class, 'show'])->name('meetings.show');
     Route::get('/meetings/{meeting}/join', [MeetingController::class, 'join'])->name('meetings.join');
     Route::post('/meetings/{meeting}/cancel', [MeetingController::class, 'cancel'])->name('meetings.cancel');
-    Route::post('/meetings/{meeting}/outcome', [MeetingController::class, 'recordOutcome'])->name('meetings.outcome')->middleware('role:admin,closer');
+    Route::post('/meetings/{meeting}/outcome', [MeetingController::class, 'recordOutcome'])->name('meetings.outcome');
 
-    // Meeting Qualification Review & Urgent Disqualification Approval Workflow
-    Route::get('/meeting-qualifications', [MeetingQualificationController::class, 'index'])->name('meetings.qualifications.index');
-    Route::post('/meetings/{meeting}/qualify', [MeetingQualificationController::class, 'qualify'])->name('meetings.qualify')->middleware('role:admin,closer');
-    Route::post('/meetings/{meeting}/disqualify-request', [MeetingQualificationController::class, 'requestDisqualification'])->name('meetings.disqualify_request')->middleware('role:admin,closer');
-    Route::post('/meetings/{meeting}/disqualification-review', [MeetingQualificationController::class, 'reviewDisqualification'])->name('meetings.disqualification_review')->middleware('role:admin');
-
-    // Follow-up Meetings (Closer direct booking)
-    Route::get('/leads/{lead}/followup-meeting', [FollowUpMeetingController::class, 'create'])->name('meetings.followup.create')->middleware('role:admin,closer');
-    Route::post('/leads/{lead}/followup-meeting', [FollowUpMeetingController::class, 'store'])->name('meetings.followup.store')->middleware('role:admin,closer');
+    // Follow-up Meetings
+    Route::get('/leads/{lead}/followup-meeting', [FollowUpMeetingController::class, 'create'])->name('meetings.followup.create');
+    Route::post('/leads/{lead}/followup-meeting', [FollowUpMeetingController::class, 'store'])->name('meetings.followup.store');
 
     // Rescheduling Workflow
     Route::get('/rescheduling', [ReschedulingController::class, 'index'])->name('rescheduling.index');
-    Route::get('/meetings/{meeting}/reschedule', [ReschedulingController::class, 'create'])->name('rescheduling.create')->middleware('role:admin,booker');
-    Route::post('/meetings/{meeting}/reschedule', [ReschedulingController::class, 'store'])->name('rescheduling.store')->middleware('role:admin,booker');
+    Route::get('/meetings/{meeting}/reschedule', [ReschedulingController::class, 'create'])->name('rescheduling.create');
+    Route::post('/meetings/{meeting}/reschedule', [ReschedulingController::class, 'store'])->name('rescheduling.store');
     Route::get('/rescheduling/{reschedulingRequest}', [ReschedulingController::class, 'show'])->name('rescheduling.show');
     Route::post('/rescheduling/{reschedulingRequest}/review', [ReschedulingController::class, 'review'])->name('rescheduling.review')->middleware('role:admin');
-    Route::post('/rescheduling/{reschedulingRequest}/respond', [ReschedulingController::class, 'respondAlternative'])->name('rescheduling.respond')->middleware('role:admin,booker');
+    Route::post('/rescheduling/{reschedulingRequest}/respond', [ReschedulingController::class, 'respondAlternative'])->name('rescheduling.respond');
 
     // Sales Pipeline (Kanban & Table)
-    Route::get('/pipeline', [PipelineController::class, 'index'])->name('pipeline.index')->middleware('role:admin,closer');
-    Route::post('/leads/{lead}/stage', [PipelineController::class, 'updateStage'])->name('pipeline.update_stage')->middleware('role:admin,closer');
+    Route::get('/pipeline', [PipelineController::class, 'index'])->name('pipeline.index');
+    Route::post('/leads/{lead}/stage', [PipelineController::class, 'updateStage'])->name('pipeline.update_stage');
 
-    // Deal Closure Requests
-    Route::get('/deals', [DealClosureController::class, 'index'])->name('deals.index')->middleware('role:admin,closer');
-    Route::get('/deals/create', [DealClosureController::class, 'create'])->name('deals.create')->middleware('role:admin,closer');
-    Route::post('/deals', [DealClosureController::class, 'store'])->name('deals.store')->middleware('role:admin,closer');
-    Route::get('/deals/{deal}', [DealClosureController::class, 'show'])->name('deals.show')->middleware('role:admin,closer');
+    // Deal Submissions & Payment-Receipt-Gated Closures
+    Route::get('/deals', [DealClosureController::class, 'index'])->name('deals.index');
+    Route::get('/deals/create', [DealClosureController::class, 'create'])->name('deals.create');
+    Route::post('/deals', [DealClosureController::class, 'store'])->name('deals.store');
+    Route::get('/deals/{deal}', [DealClosureController::class, 'show'])->name('deals.show');
+    Route::post('/deals/{deal}/payment-receipt', [DealClosureController::class, 'attachPaymentReceipt'])->name('deals.payment_receipt');
     Route::post('/deals/{deal}/review', [DealClosureController::class, 'review'])->name('deals.review')->middleware('role:admin');
-    Route::post('/deals/{deal}/resubmit', [DealClosureController::class, 'resubmit'])->name('deals.resubmit')->middleware('role:admin,closer');
+    Route::post('/deals/{deal}/resubmit', [DealClosureController::class, 'resubmit'])->name('deals.resubmit');
+
+    // Automated Day-Shift 6:30 PM PKT Daily Sales Reports
+    Route::prefix('daily-reports')->name('daily_reports.')->group(function () {
+        Route::get('/', [DailyReportController::class, 'index'])->name('index');
+        Route::post('/generate', [DailyReportController::class, 'generateNow'])->name('generate');
+        Route::get('/{dailyReport}', [DailyReportController::class, 'show'])->name('show');
+        Route::put('/{dailyReport}', [DailyReportController::class, 'update'])->name('update');
+        Route::post('/{dailyReport}/shared', [DailyReportController::class, 'markShared'])->name('shared');
+    });
+
+    // Official WhatsApp Cloud API + Sandbox Control Center
+    Route::prefix('whatsapp')->name('whatsapp.')->group(function () {
+        Route::get('/', [WhatsAppController::class, 'index'])->name('index');
+        Route::get('/lead/{lead}', [WhatsAppController::class, 'openLeadChat'])->name('open_lead');
+        Route::post('/start', [WhatsAppController::class, 'startChat'])->name('start');
+        Route::post('/conversations/{conversation}/send', [WhatsAppController::class, 'sendMessage'])->name('send');
+        Route::post('/conversations/{conversation}/simulate', [WhatsAppController::class, 'simulateWebhookMessage'])->name('simulate');
+        Route::post('/conversations/{conversation}/labels', [WhatsAppController::class, 'toggleLabel'])->name('toggle_label');
+        Route::post('/conversations/{conversation}/pin', [WhatsAppController::class, 'togglePin'])->name('toggle_pin');
+        Route::post('/labels', [WhatsAppController::class, 'storeLabel'])->name('labels.store');
+        Route::post('/quick-replies', [WhatsAppController::class, 'storeQuickReply'])->name('quick_replies.store');
+        Route::post('/settings', [WhatsAppController::class, 'updateAccountSettings'])->name('settings.update');
+        Route::get('/media/{message}', [WhatsAppController::class, 'streamMedia'])->name('media');
+    });
 
     // Document Downloads
     Route::get('/documents/{document}/download', [DocumentController::class, 'download'])->name('documents.download');
@@ -231,7 +250,7 @@ Route::middleware(['auth', 'active'])->group(function () {
     Route::get('/reports/export', [ReportController::class, 'exportCsv'])->name('reports.export');
     Route::get('/reports/print', [ReportController::class, 'printReport'])->name('reports.print');
 
-    // Admin Only Management & Settings
+    // Sales Head Only Management & Settings
     Route::middleware(['role:admin'])->group(function () {
         Route::get('/users', [UserManagementController::class, 'index'])->name('users.index');
         Route::get('/users/create', [UserManagementController::class, 'create'])->name('users.create');

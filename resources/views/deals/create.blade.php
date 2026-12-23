@@ -1,113 +1,124 @@
 @extends('layouts.app')
 
-@section('title', 'Submit Deal Closure Request')
-@section('header_title', 'Submit Deal Closure Package')
-@section('header_subtitle', 'Provide services sold, pricing breakdown, payment terms & supporting documents for Admin approval')
+@section('title', 'Submit Deal')
+@section('header_title', 'Submit Accepted Deal')
+@section('header_subtitle', 'Submit after proposal/invoice is accepted — Deal closes as WON once Client Payment Receipt is attached')
 
 @section('content')
-<div class="max-w-4xl mx-auto animate-fade-up">
-    <div class="crm-card p-4 sm:p-8">
-        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-5 border-b crm-border mb-6">
-            <div>
-                <h2 class="font-display font-bold text-lg">Deal Closure Submission (Version 1)</h2>
-                <p class="text-xs mt-0.5" style="color: var(--text-muted);">Submitting protects the client under Closure Pending. Deal counts as Won only after Admin approval.</p>
-            </div>
-            <a href="{{ route('deals.index') }}" class="btn-secondary text-xs self-start sm:self-auto">Back to Deals</a>
+<div class="max-w-4xl mx-auto">
+    <div class="mb-4 p-4 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-700/60 text-amber-950 dark:text-amber-100 text-xs flex items-start gap-2.5">
+        <i data-lucide="receipt" class="w-4 h-4 text-amber-600 mt-0.5 flex-shrink-0"></i>
+        <div>
+            <strong>Payment-Receipt-Gated Closure:</strong> Submitting this form creates the deal as <strong>Awaiting Payment Receipt</strong> (lead stays open). As soon as the client sends payment, attach the Client Payment Receipt on the deal page to officially mark it <strong>Deal Won</strong>, notify Sales Head &amp; Slack, and launch the Client Project workspace!
         </div>
+    </div>
 
-        <form action="{{ route('deals.store') }}" method="POST" enctype="multipart/form-data" class="space-y-5">
+    <div class="crm-card p-6">
+        <form method="POST" action="{{ route('deals.store') }}" enctype="multipart/form-data" class="space-y-5">
             @csrf
 
-            <div>
-                <label for="lead_id" class="crm-label">Client / Prospect <span class="text-rose-500">*</span></label>
-                @if($lead)
-                    <input type="hidden" name="lead_id" value="{{ $lead->id }}">
-                    <div class="p-3.5 rounded-xl crm-subtle border crm-border flex items-center justify-between">
-                        <div>
-                            <div class="font-display font-bold text-sm">{{ $lead->business_name }}</div>
-                            <div class="text-xs" style="color: var(--text-muted);">{{ $lead->phone }} · {{ $lead->client_name }}</div>
-                        </div>
-                        <span class="crm-badge badge-purple">Selected Client</span>
-                    </div>
-                @else
-                    <select id="lead_id" name="lead_id" required class="crm-select">
-                        <option value="">Choose an assigned client...</option>
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                    <label class="crm-label">Select Lead / Client Opportunity <span class="text-rose-500">*</span></label>
+                    <select name="lead_id" required class="crm-select">
+                        <option value="">-- Choose Lead --</option>
                         @foreach($leads as $l)
-                            <option value="{{ $l->id }}" {{ old('lead_id') == $l->id ? 'selected' : '' }}>{{ $l->business_name }} ({{ $l->phone }})</option>
+                            <option value="{{ $l->id }}" {{ (int) old('lead_id', $lead?->id) === (int) $l->id ? 'selected' : '' }}>
+                                {{ $l->business_name }} ({{ $l->client_name }}){{ $l->client_type === 'existing_client' ? ' [Existing Client Upsell]' : '' }}
+                            </option>
                         @endforeach
                     </select>
-                @endif
+                </div>
+                <div>
+                    <label class="crm-label">Primary Service</label>
+                    <select name="service_id" id="deal_service_id" class="crm-select" onchange="onDealServiceChange()">
+                        <option value="">-- Select Service from Catalog --</option>
+                        @foreach($services as $svc)
+                            <option value="{{ $svc->id }}"
+                                    data-delivery="{{ $svc->default_delivery_type }}"
+                                    data-cadence="{{ $svc->default_cadence }}"
+                                    data-name="{{ $svc->name }}"
+                                    {{ (int) old('service_id', $lead?->service_id) === (int) $svc->id ? 'selected' : '' }}>
+                                {{ $svc->name }}
+                            </option>
+                        @endforeach
+                    </select>
+                </div>
             </div>
 
-            <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
-                <div class="md:col-span-2">
-                    <label for="deal_title" class="crm-label">Deal Title <span class="text-rose-500">*</span></label>
-                    <input type="text" id="deal_title" name="deal_title" value="{{ old('deal_title') }}" required placeholder="e.g., Annual Enterprise Growth Retainer" class="crm-input">
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                    <label class="crm-label">Deal Title <span class="text-rose-500">*</span></label>
+                    <input type="text" name="deal_title" value="{{ old('deal_title') }}" required placeholder="e.g. Corporate Website Development" class="crm-input">
                 </div>
-                <div class="grid grid-cols-1 min-[380px]:grid-cols-2 gap-2">
-                    <div>
-                        <label for="deal_amount" class="crm-label">Total Amount <span class="text-rose-500">*</span></label>
-                        <input type="number" step="0.01" min="1" id="deal_amount" name="deal_amount" value="{{ old('deal_amount') }}" required placeholder="25000" class="crm-input">
-                    </div>
-                    <div>
-                        <label for="currency" class="crm-label">Currency <span class="text-rose-500">*</span></label>
-                        <input type="text" maxlength="3" id="currency" name="currency" value="{{ old('currency', \App\Models\SystemSetting::get('default_currency', 'USD')) }}" required class="crm-input uppercase">
-                    </div>
+                <div>
+                    <label class="crm-label">Services / Package Sold <span class="text-rose-500">*</span></label>
+                    <input type="text" name="services_sold" id="deal_services_sold" value="{{ old('services_sold') }}" required placeholder="e.g. Custom WordPress Site + On-Page SEO" class="crm-input">
+                </div>
+            </div>
+
+            <!-- Delivery Model (Project Milestones vs Recurring Retainer) -->
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 p-4 rounded-xl border crm-border bg-slate-50/70 dark:bg-slate-900/40">
+                <div>
+                    <label class="crm-label">Post-Close Delivery Model <span class="text-rose-500">*</span></label>
+                    <select name="delivery_type" id="deal_delivery_type" required class="crm-select" onchange="toggleDealCadence()">
+                        <option value="project_milestone" {{ old('delivery_type') === 'project_milestone' ? 'selected' : '' }}>Milestone-Based Project (Website, App, Branding)</option>
+                        <option value="recurring_retainer" {{ old('delivery_type') === 'recurring_retainer' ? 'selected' : '' }}>Recurring Retainer (SEO, Social Media, Ads)</option>
+                    </select>
+                </div>
+                <div id="deal_cadence_wrap" class="{{ old('delivery_type') === 'recurring_retainer' ? '' : 'hidden' }}">
+                    <label class="crm-label">Reporting Cadence</label>
+                    <select name="retainer_cadence" id="deal_retainer_cadence" class="crm-select">
+                        <option value="monthly" {{ old('retainer_cadence', 'monthly') === 'monthly' ? 'selected' : '' }}>Monthly Reports</option>
+                        <option value="weekly" {{ old('retainer_cadence') === 'weekly' ? 'selected' : '' }}>Weekly Reports</option>
+                    </select>
+                </div>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div>
+                    <label class="crm-label">Deal Amount <span class="text-rose-500">*</span></label>
+                    <input type="number" step="0.01" min="1" name="deal_amount" value="{{ old('deal_amount') }}" required placeholder="150000" class="crm-input">
+                </div>
+                <div>
+                    <label class="crm-label">Currency <span class="text-rose-500">*</span></label>
+                    <select name="currency" required class="crm-select">
+                        @foreach(['PKR', 'USD', 'AED', 'GBP', 'EUR', 'SAR'] as $curr)
+                            <option value="{{ $curr }}" {{ old('currency', $defaultCurrency) === $curr ? 'selected' : '' }}>{{ $curr }}</option>
+                        @endforeach
+                    </select>
+                </div>
+                <div>
+                    <label class="crm-label">Expected Start Date</label>
+                    <input type="date" name="expected_start_date" value="{{ old('expected_start_date') }}" class="crm-input">
+                </div>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                    <label class="crm-label">Payment Terms <span class="text-rose-500">*</span></label>
+                    <input type="text" name="payment_terms" value="{{ old('payment_terms', '50% Advance, 50% on Delivery') }}" required class="crm-input">
+                </div>
+                <div>
+                    <label class="crm-label">Project Timeline</label>
+                    <input type="text" name="project_timeline" value="{{ old('project_timeline') }}" placeholder="e.g. 4 Weeks / Monthly Retainer" class="crm-input">
                 </div>
             </div>
 
             <div>
-                <label for="services_sold" class="crm-label">Services / Products Sold <span class="text-rose-500">*</span></label>
-                <textarea id="services_sold" name="services_sold" rows="2" required placeholder="List scope of deliverables, SLA, licenses, or retainer items..." class="crm-input">{{ old('services_sold') }}</textarea>
-            </div>
-
-            <!-- Itemized Pricing Breakdown Builder -->
-            <div class="p-3.5 sm:p-4 rounded-2xl crm-subtle border crm-border space-y-3">
-                <div class="flex flex-wrap items-center justify-between gap-2">
-                    <label class="crm-label !mb-0">Itemized Pricing Breakdown</label>
-                    <button type="button" onclick="addPricingItem()" class="btn-secondary text-xs py-1 px-2.5">
-                        <i data-lucide="plus" class="w-3.5 h-3.5"></i> Add Line Item
-                    </button>
-                </div>
-                <div id="pricing-items" class="space-y-2.5">
-                    <div class="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
-                        <input type="text" name="items[0][name]" placeholder="Service / Deliverable Name" class="crm-input sm:col-span-6 text-xs">
-                        <input type="number" step="0.01" name="items[0][qty]" value="1" placeholder="Qty" class="crm-input sm:col-span-2 text-xs">
-                        <input type="number" step="0.01" name="items[0][price]" placeholder="Unit Price" class="crm-input sm:col-span-4 text-xs">
-                    </div>
-                </div>
-            </div>
-
-            <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
-                <div>
-                    <label for="payment_terms" class="crm-label">Payment Terms <span class="text-rose-500">*</span></label>
-                    <input type="text" id="payment_terms" name="payment_terms" value="{{ old('payment_terms', '50% Upfront, 50% on Delivery') }}" required class="crm-input">
-                </div>
-                <div>
-                    <label for="expected_start_date" class="crm-label">Expected Start Date</label>
-                    <input type="date" id="expected_start_date" name="expected_start_date" value="{{ old('expected_start_date') }}" class="crm-input">
-                </div>
-                <div>
-                    <label for="project_timeline" class="crm-label">Project Timeline</label>
-                    <input type="text" id="project_timeline" name="project_timeline" value="{{ old('project_timeline') }}" placeholder="e.g., 12 Weeks" class="crm-input">
-                </div>
+                <label class="crm-label">Scope / Proposal Summary</label>
+                <textarea name="description" rows="3" class="crm-input" placeholder="Key deliverables agreed with client...">{{ old('description') }}</textarea>
             </div>
 
             <div>
-                <label for="description" class="crm-label">Executive Deal Summary & Notes</label>
-                <textarea id="description" name="description" rows="2" placeholder="Additional deal context or special terms..." class="crm-input">{{ old('description') }}</textarea>
+                <label class="crm-label">Attach Proposal / Quotation / Invoice PDF (Optional)</label>
+                <input type="file" name="documents[]" multiple class="crm-input py-2 text-xs">
             </div>
 
-            <div>
-                <label for="documents" class="crm-label">Supporting Documents (Signed Proposal, Contract, Invoice, Decks)</label>
-                <input type="file" id="documents" name="documents[]" multiple class="crm-input text-xs py-2">
-                <span class="text-[11px] block mt-1" style="color: var(--text-muted);">Supports PDF, DOC/X, XLS/X, PPT/X, JPG, PNG, ZIP up to 20MB per file (stored securely on private disk).</span>
-            </div>
-
-            <div class="flex justify-end gap-2.5 pt-4 border-t crm-border">
-                <a href="{{ route('deals.index') }}" class="btn-secondary">Cancel</a>
-                <button type="submit" class="btn-success">
-                    <i data-lucide="send" class="w-4 h-4"></i> Submit for Admin Approval
+            <div class="flex justify-end gap-3 pt-4 border-t crm-border">
+                <a href="{{ route('deals.index') }}" class="btn-secondary text-xs py-2.5 px-4">Cancel</a>
+                <button type="submit" class="btn-primary text-xs py-2.5 px-6 cursor-pointer">
+                    <i data-lucide="send" class="w-4 h-4"></i> Submit Deal (Awaiting Receipt)
                 </button>
             </div>
         </form>
@@ -117,18 +128,25 @@
 
 @push('scripts')
 <script>
-let itemIndex = 1;
-function addPricingItem() {
-    const container = document.getElementById('pricing-items');
-    const row = document.createElement('div');
-    row.className = 'grid grid-cols-1 sm:grid-cols-12 gap-2 items-center';
-    row.innerHTML = `
-        <input type="text" name="items[${itemIndex}][name]" placeholder="Service / Deliverable Name" class="crm-input sm:col-span-6 text-xs">
-        <input type="number" step="0.01" name="items[${itemIndex}][qty]" value="1" placeholder="Qty" class="crm-input sm:col-span-2 text-xs">
-        <input type="number" step="0.01" name="items[${itemIndex}][price]" placeholder="Unit Price" class="crm-input sm:col-span-4 text-xs">
-    `;
-    container.appendChild(row);
-    itemIndex++;
+function toggleDealCadence() {
+    const val = document.getElementById('deal_delivery_type').value;
+    document.getElementById('deal_cadence_wrap').classList.toggle('hidden', val !== 'recurring_retainer');
+}
+function onDealServiceChange() {
+    const sel = document.getElementById('deal_service_id');
+    const opt = sel.options[sel.selectedIndex];
+    if (!opt || !opt.value) return;
+    if (opt.dataset.delivery) {
+        document.getElementById('deal_delivery_type').value = opt.dataset.delivery;
+        toggleDealCadence();
+    }
+    if (opt.dataset.cadence) {
+        document.getElementById('deal_retainer_cadence').value = opt.dataset.cadence;
+    }
+    const soldInput = document.getElementById('deal_services_sold');
+    if (!soldInput.value.trim() && opt.dataset.name) {
+        soldInput.value = opt.dataset.name;
+    }
 }
 </script>
 @endpush

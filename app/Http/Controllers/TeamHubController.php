@@ -28,47 +28,32 @@ class TeamHubController extends Controller
     {
         $user = Auth::user();
 
-        // Monthly Overall, Booker, and Closer Leaders (Zero confidential client info!)
         $monthStart = now()->startOfMonth();
         $monthEnd = now()->endOfMonth();
         $weekStart = now()->startOfWeek();
         $weekEnd = now()->endOfWeek();
 
-        $topOverall = $this->leaderboardService->getOverallLeaderboard($monthStart, $monthEnd, 'monthly')->take(5);
-        $topBooker = $this->leaderboardService->getBookerLeaderboard($weekStart, $weekEnd, 'weekly')->first();
-        $topCloser = $this->leaderboardService->getCloserLeaderboard($weekStart, $weekEnd, 'weekly')->first();
+        $topOverall = $this->leaderboardService->getSalesPersonLeaderboard($monthStart, $monthEnd, 'monthly')->take(5);
+        $topWeeklySalesPerson = $this->leaderboardService->getSalesPersonLeaderboard($weekStart, $weekEnd, 'weekly')->first();
 
-        // Previous Month Winners from Snapshots (or live previous month fallback)
-        $prevMonthStart = now()->subMonthNoOverflow()->startOfMonth();
-        $prevMonthEnd = now()->subMonthNoOverflow()->endOfMonth();
-        $monthlyBookerWinner = LeaderboardSnapshot::with('user.role')
-            ->where('board_type', 'booker')
+        $monthlyChampion = LeaderboardSnapshot::with('user.role')
+            ->whereIn('board_type', ['sales_person', 'overall'])
             ->where('period_type', 'monthly')
             ->where('rank_position', 1)
             ->orderBy('period_start', 'desc')
             ->first();
 
-        $monthlyCloserWinner = LeaderboardSnapshot::with('user.role')
-            ->where('board_type', 'closer')
-            ->where('period_type', 'monthly')
-            ->where('rank_position', 1)
-            ->orderBy('period_start', 'desc')
-            ->first();
-
-        // Recent Achievements Unlocked across the team
         $recentAchievements = UserAchievement::with(['user.role', 'achievement'])
             ->orderBy('unlocked_at', 'desc')
             ->limit(8)
             ->get();
 
-        // New Team Members (joined in last 45 days, fallback to latest 5)
         $newMembers = User::with('role')
             ->where('status', 'active')
             ->orderBy('created_at', 'desc')
             ->limit(5)
             ->get();
 
-        // Admin Announcements, Recognition Posts, Updates & Target Reminders
         $announcements = TeamAnnouncement::with(['author.role', 'recognizedUser.role'])
             ->where(function ($q) {
                 $q->whereNull('expires_at')->orWhere('expires_at', '>', now());
@@ -78,7 +63,6 @@ class TeamHubController extends Controller
             ->limit(20)
             ->get();
 
-        // Active Team / User Target Reminders (closing within 14 days)
         $upcomingTargetReminders = $user->isAdmin()
             ? Target::where('status', 'active')->whereDate('period_end', '>=', now()->toDateString())->orderBy('period_end')->limit(5)->get()->map(function ($t) {
                 $t->setAttribute('progress', $this->targetService->evaluateTarget($t));
@@ -92,10 +76,8 @@ class TeamHubController extends Controller
 
         return view('team_hub.index', compact(
             'topOverall',
-            'topBooker',
-            'topCloser',
-            'monthlyBookerWinner',
-            'monthlyCloserWinner',
+            'topWeeklySalesPerson',
+            'monthlyChampion',
             'recentAchievements',
             'newMembers',
             'announcements',
@@ -108,7 +90,7 @@ class TeamHubController extends Controller
     {
         $user = Auth::user();
         if (!$user->isAdmin()) {
-            abort(403, 'Only Admin / Sales Head can publish Team Hub announcements.');
+            abort(403, 'Only Sales Head can publish Team Hub announcements.');
         }
 
         $validated = $request->validate([
