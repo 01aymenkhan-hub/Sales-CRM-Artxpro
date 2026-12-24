@@ -186,6 +186,8 @@ Route::middleware(['auth', 'active'])->group(function () {
     Route::get('/meetings/{meeting}/join', [MeetingController::class, 'join'])->name('meetings.join');
     Route::post('/meetings/{meeting}/sync-meet', [MeetingController::class, 'syncGoogleMeet'])->name('meetings.sync_meet');
     Route::post('/meetings/{meeting}/recording-consent', [MeetingController::class, 'updateRecordingConsent'])->name('meetings.recording_consent');
+    Route::post('/meetings/{meeting}/invitees', [MeetingController::class, 'addInvitee'])->name('meetings.invitees.store');
+    Route::delete('/meetings/{meeting}/invitees/{invitee}', [MeetingController::class, 'removeInvitee'])->name('meetings.invitees.destroy');
     Route::post('/meetings/{meeting}/cancel', [MeetingController::class, 'cancel'])->name('meetings.cancel');
     Route::post('/meetings/{meeting}/outcome', [MeetingController::class, 'recordOutcome'])->name('meetings.outcome');
 

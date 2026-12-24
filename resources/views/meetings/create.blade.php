@@ -200,13 +200,30 @@
                     </button>
                 </div>
 
-                <div id="invitees-container" class="space-y-2">
-                    <div class="invitee-row grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
-                        <input type="email" name="invitees[0][email]" placeholder="member@artxpro.com" class="crm-input text-xs sm:col-span-5">
-                        <input type="text" name="invitees[0][name]" placeholder="Name (Optional)" class="crm-input text-xs sm:col-span-3">
-                        <input type="text" name="invitees[0][role_label]" placeholder="Role (Developer / Marketing)" class="crm-input text-xs sm:col-span-3">
-                        <button type="button" onclick="this.closest('.invitee-row').remove()" class="p-2 rounded-lg text-rose-500 hover:bg-rose-500/10 sm:col-span-1 cursor-pointer">✕</button>
+                @php
+                    $oldInvitees = old('invitees');
+                    if (!is_array($oldInvitees) || empty($oldInvitees)) {
+                        $oldInvitees = [['email' => '', 'name' => '', 'role_label' => '']];
+                    } else {
+                        $oldInvitees = array_values($oldInvitees);
+                    }
+                @endphp
+
+                @if($errors->has('invitees.*'))
+                    <div class="p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-700 dark:text-rose-300">
+                        {{ $errors->first('invitees.*') }}
                     </div>
+                @endif
+
+                <div id="invitees-container" class="space-y-2">
+                    @foreach($oldInvitees as $idx => $invRow)
+                        <div class="invitee-row grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+                            <input type="email" name="invitees[{{ $idx }}][email]" value="{{ $invRow['email'] ?? '' }}" placeholder="member@artxpro.com" class="crm-input text-xs sm:col-span-5">
+                            <input type="text" name="invitees[{{ $idx }}][name]" value="{{ $invRow['name'] ?? '' }}" placeholder="Name (Optional)" class="crm-input text-xs sm:col-span-3">
+                            <input type="text" name="invitees[{{ $idx }}][role_label]" value="{{ $invRow['role_label'] ?? '' }}" placeholder="Role (Developer / Marketing)" class="crm-input text-xs sm:col-span-3">
+                            <button type="button" onclick="this.closest('.invitee-row').remove()" class="p-2 rounded-lg text-rose-500 hover:bg-rose-500/10 sm:col-span-1 cursor-pointer">✕</button>
+                        </div>
+                    @endforeach
                 </div>
             </div>
 
@@ -235,7 +252,7 @@
 
 @push('scripts')
 <script>
-let inviteeIdx = 1;
+let inviteeIdx = {{ count($oldInvitees) }};
 function addInviteeRow() {
     const wrap = document.getElementById('invitees-container');
     const div = document.createElement('div');

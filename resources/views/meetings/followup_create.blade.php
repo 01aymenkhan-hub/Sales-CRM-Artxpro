@@ -91,12 +91,28 @@
                 </div>
             </div>
 
-            <div>
-                <label class="crm-label">Invite Other Member Email (Optional — Developer / Marketing)</label>
-                <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                    <input type="email" name="invitees[0][email]" placeholder="developer@artxpro.com" class="crm-input text-xs">
-                    <input type="text" name="invitees[0][name]" placeholder="Member Name" class="crm-input text-xs">
-                    <input type="text" name="invitees[0][role_label]" placeholder="Role (e.g. Developer)" class="crm-input text-xs">
+            <div class="space-y-2">
+                <div class="flex items-center justify-between gap-2">
+                    <label class="crm-label !mb-0">Invite Other Members (Optional — Developer / Marketing)</label>
+                    <button type="button" onclick="addFuInviteeRow()" class="btn-secondary text-[11px] py-1 px-2.5 cursor-pointer">+ Invite Member</button>
+                </div>
+                @php
+                    $fuOldInvitees = old('invitees');
+                    if (!is_array($fuOldInvitees) || empty($fuOldInvitees)) {
+                        $fuOldInvitees = [['email' => '', 'name' => '', 'role_label' => '']];
+                    } else {
+                        $fuOldInvitees = array_values($fuOldInvitees);
+                    }
+                @endphp
+                <div id="fu-invitees-container" class="space-y-2">
+                    @foreach($fuOldInvitees as $fIdx => $fInv)
+                        <div class="fu-invitee-row grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+                            <input type="email" name="invitees[{{ $fIdx }}][email]" value="{{ $fInv['email'] ?? '' }}" placeholder="developer@artxpro.com" class="crm-input text-xs sm:col-span-5">
+                            <input type="text" name="invitees[{{ $fIdx }}][name]" value="{{ $fInv['name'] ?? '' }}" placeholder="Member Name" class="crm-input text-xs sm:col-span-3">
+                            <input type="text" name="invitees[{{ $fIdx }}][role_label]" value="{{ $fInv['role_label'] ?? '' }}" placeholder="Role (e.g. Developer)" class="crm-input text-xs sm:col-span-3">
+                            <button type="button" onclick="this.closest('.fu-invitee-row').remove()" class="p-2 rounded-lg text-rose-500 hover:bg-rose-500/10 sm:col-span-1 cursor-pointer">✕</button>
+                        </div>
+                    @endforeach
                 </div>
             </div>
 
@@ -116,6 +132,20 @@
 
 @push('scripts')
 <script>
+let fuInvIdx = {{ count($fuOldInvitees) }};
+function addFuInviteeRow() {
+    const wrap = document.getElementById('fu-invitees-container');
+    const div = document.createElement('div');
+    div.className = 'fu-invitee-row grid grid-cols-1 sm:grid-cols-12 gap-2 items-center';
+    div.innerHTML = `
+        <input type="email" name="invitees[${fuInvIdx}][email]" placeholder="developer@artxpro.com" class="crm-input text-xs sm:col-span-5">
+        <input type="text" name="invitees[${fuInvIdx}][name]" placeholder="Member Name" class="crm-input text-xs sm:col-span-3">
+        <input type="text" name="invitees[${fuInvIdx}][role_label]" placeholder="Role (e.g. Developer)" class="crm-input text-xs sm:col-span-3">
+        <button type="button" onclick="this.closest('.fu-invitee-row').remove()" class="p-2 rounded-lg text-rose-500 hover:bg-rose-500/10 sm:col-span-1 cursor-pointer">✕</button>
+    `;
+    wrap.appendChild(div);
+    fuInvIdx++;
+}
 function toggleFuMode() {
     const isPhys = document.querySelector('input[name="meeting_mode"]:checked')?.value === 'physical';
     document.getElementById('fu-physical-box').classList.toggle('hidden', !isPhys);

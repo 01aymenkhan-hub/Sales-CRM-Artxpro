@@ -213,6 +213,26 @@ class MeetingController extends Controller
     {
         $user = Auth::user();
 
+        // Normalize & trim invitee rows before validation so blank rows or trailing spaces never break or drop invitees
+        $cleanedInvitees = [];
+        foreach ((array) $request->input('invitees', []) as $inv) {
+            if (!is_array($inv)) {
+                continue;
+            }
+            $email = trim((string) ($inv['email'] ?? ''));
+            $name = trim((string) ($inv['name'] ?? ''));
+            $role = trim((string) ($inv['role_label'] ?? ''));
+            if ($email === '' && $name === '' && $role === '') {
+                continue;
+            }
+            $cleanedInvitees[] = [
+                'email' => $email,
+                'name' => $name !== '' ? $name : null,
+                'role_label' => $role !== '' ? $role : null,
+            ];
+        }
+        $request->merge(['invitees' => $cleanedInvitees]);
+
         $validated = $request->validate([
             'lead_id' => ['required', 'exists:leads,id'],
             'meeting_mode' => ['required', 'in:online,physical'],
@@ -236,12 +256,14 @@ class MeetingController extends Controller
 
             // Dynamic Invited Members (Developer, Marketing, etc.)
             'invitees' => ['nullable', 'array', 'max:15'],
-            'invitees.*.email' => ['nullable', 'email', 'max:255'],
+            'invitees.*.email' => ['required_with:invitees.*.name,invitees.*.role_label', 'nullable', 'email', 'max:255'],
             'invitees.*.name' => ['nullable', 'string', 'max:150'],
             'invitees.*.role_label' => ['nullable', 'string', 'max:80'],
         ], [
             'location_address.required_if' => 'Meeting Location is required for Physical meetings.',
             'agenda.required' => 'Please enter a meeting agenda so all participants & invited members know what to prepare.',
+            'invitees.*.email.email' => 'Please enter a valid email address for each invited member.',
+            'invitees.*.email.required_with' => 'Email address is required when adding an invited member.',
         ]);
 
         $lead = Lead::findOrFail($validated['lead_id']);
@@ -433,6 +455,7 @@ class MeetingController extends Controller
         }
 
         // Synchronize Google Calendar + auto-generate Google Meet conference link FIRST so all notifications & emails contain the Meet URL!
+        $meeting->load('invitees');
         $this->googleCalendarService->syncMeeting($meeting);
         $meeting->refresh();
 
@@ -600,6 +623,80 @@ class MeetingController extends Controller
         ], $user);
 
         return back()->with('success', 'Participant recording consent preference updated.');
+    }
+
+    /**
+     * Add an invited member (Developer, Marketing, Designer, etc.) to an existing meeting,
+     * sync them to Google Calendar (`sendUpdates=all`), and send invitation email.
+     */
+    public function addInvitee(Request $request, Meeting $meeting): RedirectResponse
+    {
+        $user = Auth::user();
+        if (!$user->canAccessMeeting($meeting)) {
+            abort(403, 'Unauthorized to invite members to this meeting.');
+        }
+
+        if ($meeting->status === 'cancelled') {
+            return back()->withErrors(['invitee_email' => 'Cannot invite members to a cancelled meeting.']);
+        }
+
+        $request->merge(['invitee_email' => trim((string) $request->input('invitee_email', ''))]);
+        $validated = $request->validate([
+            'invitee_email' => ['required', 'email', 'max:255'],
+            'invitee_name' => ['nullable', 'string', 'max:150'],
+            'invitee_role' => ['nullable', 'string', 'max:80'],
+        ], [
+            'invitee_email.required' => 'Please enter the member\'s email address.',
+            'invitee_email.email' => 'Please enter a valid email address.',
+        ]);
+
+        $email = strtolower($validated['invitee_email']);
+
+        $invitee = MeetingInvitee::updateOrCreate(
+            ['meeting_id' => $meeting->id, 'email' => $email],
+            [
+                'name' => !empty($validated['invitee_name']) ? trim((string) $validated['invitee_name']) : null,
+                'role_label' => !empty($validated['invitee_role']) ? trim((string) $validated['invitee_role']) : 'Team Member',
+            ]
+        );
+
+        // Immediately sync Google Calendar event with `sendUpdates=all` so Google sends a real calendar invite email!
+        $meeting->load('invitees');
+        $calSynced = $this->googleCalendarService->syncMeeting($meeting);
+
+        // Dispatch CRM branded invitation email (sends via SMTP when configured)
+        SendMeetingInvitationEmailsJob::dispatch($meeting->id, $invitee->id);
+
+        AuditService::log('meeting_invitee_added', $meeting, null, [
+            'email' => $email,
+            'name' => $invitee->name,
+            'role_label' => $invitee->role_label,
+            'calendar_synced' => $calSynced,
+        ], $user);
+
+        $msg = $calSynced
+            ? "Invited {$email} — added to meeting and Google Calendar invitation sent!"
+            : "Added {$email} to invited members.";
+
+        return back()->with('success', $msg);
+    }
+
+    public function removeInvitee(Meeting $meeting, MeetingInvitee $invitee): RedirectResponse
+    {
+        $user = Auth::user();
+        if (!$user->canAccessMeeting($meeting) || (int) $invitee->meeting_id !== (int) $meeting->id) {
+            abort(403);
+        }
+
+        $removedEmail = $invitee->email;
+        $invitee->delete();
+
+        $meeting->load('invitees');
+        $this->googleCalendarService->syncMeeting($meeting);
+
+        AuditService::log('meeting_invitee_removed', $meeting, null, ['email' => $removedEmail], $user);
+
+        return back()->with('success', "Removed {$removedEmail} from invited members.");
     }
 
     public function cancel(Request $request, Meeting $meeting): RedirectResponse|JsonResponse

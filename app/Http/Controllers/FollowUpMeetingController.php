@@ -64,6 +64,25 @@ class FollowUpMeetingController extends Controller
             return back()->withInput()->withErrors(['meeting_time' => 'Cannot book follow-up: Contact is under a Not Interested hold.']);
         }
 
+        $cleanedInvitees = [];
+        foreach ((array) $request->input('invitees', []) as $inv) {
+            if (!is_array($inv)) {
+                continue;
+            }
+            $email = trim((string) ($inv['email'] ?? ''));
+            $name = trim((string) ($inv['name'] ?? ''));
+            $role = trim((string) ($inv['role_label'] ?? ''));
+            if ($email === '' && $name === '' && $role === '') {
+                continue;
+            }
+            $cleanedInvitees[] = [
+                'email' => $email,
+                'name' => $name !== '' ? $name : null,
+                'role_label' => $role !== '' ? $role : null,
+            ];
+        }
+        $request->merge(['invitees' => $cleanedInvitees]);
+
         $validated = $request->validate([
             'meeting_mode' => ['required', 'in:online,physical'],
             'meeting_date' => ['required', 'date_format:Y-m-d'],
@@ -81,7 +100,7 @@ class FollowUpMeetingController extends Controller
             'location_lng' => ['nullable', 'numeric', 'between:-180,180'],
             'location_maps_url' => ['nullable', 'url', 'max:1000'],
             'invitees' => ['nullable', 'array', 'max:15'],
-            'invitees.*.email' => ['nullable', 'email', 'max:255'],
+            'invitees.*.email' => ['required_with:invitees.*.name,invitees.*.role_label', 'nullable', 'email', 'max:255'],
             'invitees.*.name' => ['nullable', 'string', 'max:150'],
             'invitees.*.role_label' => ['nullable', 'string', 'max:80'],
         ]);

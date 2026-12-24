@@ -689,7 +689,7 @@ class GoogleCalendarService
      */
     public function syncMeeting(Meeting $meeting): bool
     {
-        $meeting->loadMissing(['lead', 'invitees', 'salesPerson', 'closer', 'salesHead', 'organizer', 'bookedBy']);
+        $meeting->load(['lead', 'invitees', 'salesPerson', 'closer', 'salesHead', 'organizer', 'bookedBy']);
 
         $resolved = $this->resolveOrganizerConnection($meeting);
         $organizer = $resolved['user'];
@@ -719,9 +719,9 @@ class GoogleCalendarService
             return false;
         }
 
-        // Persist organizer_user_id and deterministic requestId BEFORE calling Google API (prevents duplicate Meet links)
+        // Persist actual connected organizer_user_id and deterministic requestId BEFORE calling Google API
         $needsSave = false;
-        if (!$meeting->organizer_user_id && $organizer) {
+        if ($organizer && (int) $meeting->organizer_user_id !== (int) $organizer->id) {
             $meeting->organizer_user_id = $organizer->id;
             $needsSave = true;
         }

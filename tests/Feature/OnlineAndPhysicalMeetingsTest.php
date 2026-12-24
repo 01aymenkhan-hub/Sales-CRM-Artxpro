@@ -132,5 +132,47 @@ class OnlineAndPhysicalMeetingsTest extends TestCase
             ->assertSessionHasErrors('meeting_time');
 
         $this->assertEquals(1, Meeting::count());
+
+        // Verify invited members appear on meetings/show AND adding an invitee post-booking saves + sends mail + syncs Calendar!
+        $this->actingAs($this->rep)
+            ->get(route('meetings.show', $meeting->id))
+            ->assertOk()
+            ->assertSee('dev@artxpro.test')
+            ->assertSee('Zain Dev')
+            ->assertSee('mkt@artxpro.test');
+
+        $this->actingAs($this->rep)
+            ->post(route('meetings.invitees.store', $meeting->id), [
+                'invitee_email' => '  uiux@artxpro.test  ',
+                'invitee_name' => 'Amina UI',
+                'invitee_role' => 'UI/UX Designer',
+            ])
+            ->assertRedirect();
+
+        $this->assertCount(3, $meeting->fresh()->invitees);
+        Mail::assertSent(MeetingInvitedMail::class, fn($mail) => $mail->hasTo('uiux@artxpro.test'));
+
+        // Verify validation failure preserves old('invitees') on /meetings/create
+        $this->actingAs($this->rep)
+            ->from('/meetings/create')
+            ->post('/meetings', [
+                'lead_id' => $lead2->id,
+                'meeting_mode' => 'physical',
+                'location_address' => 'Test Office',
+                'sales_head_id' => $this->head->id,
+                'meeting_date' => now('Asia/Karachi')->subDay()->format('Y-m-d'),
+                'meeting_time' => '09:00',
+                'client_timezone' => 'Asia/Karachi',
+                'agenda' => 'Past time bounce test',
+                'invitees' => [
+                    ['email' => 'keepme@artxpro.test', 'name' => 'Keep Me', 'role_label' => 'Developer'],
+                ],
+            ])
+            ->assertRedirect('/meetings/create');
+
+        $this->actingAs($this->rep)
+            ->get('/meetings/create')
+            ->assertOk()
+            ->assertSee('keepme@artxpro.test');
     }
 }

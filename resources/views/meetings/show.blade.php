@@ -189,25 +189,76 @@
                     </div>
                 </div>
 
-                @if($meeting->invitees->isNotEmpty())
-                    <div class="pt-2">
-                        <div class="text-[11px] font-bold uppercase tracking-wider mb-2" style="color: var(--text-muted);">Invited Members (Calendar &amp; Email)</div>
+                @php
+                    $isLogMailer = config('mail.default') === 'log';
+                    $calendarSynced = $meeting->google_sync_status === 'synced';
+                @endphp
+
+                <div class="pt-3 border-t crm-border space-y-2.5">
+                    <div class="flex items-center justify-between gap-2">
+                        <div class="text-[11px] font-bold uppercase tracking-wider" style="color: var(--text-muted);">
+                            Invited Members ({{ $meeting->invitees->count() }})
+                        </div>
+                        @if($meeting->status !== 'cancelled')
+                            <button type="button" onclick="document.getElementById('inline-add-invitee-form').classList.toggle('hidden')" class="text-[11px] font-bold text-[#365CF5] hover:underline cursor-pointer">
+                                + Invite Member
+                            </button>
+                        @endif
+                    </div>
+
+                    @if($meeting->invitees->isNotEmpty())
                         <div class="space-y-1.5">
                             @foreach($meeting->invitees as $inv)
-                                <div class="p-2 rounded-lg border crm-border flex items-center justify-between gap-2">
-                                    <div>
-                                        <span class="font-semibold" style="color: var(--text-primary);">{{ $inv->name ?: $inv->email }}</span>
-                                        <span class="text-[10px] ml-1 crm-badge badge-slate">{{ $inv->role_label ?: 'Team' }}</span>
-                                        <div class="text-[10px]" style="color: var(--text-muted);">{{ $inv->email }}</div>
+                                <div class="p-2.5 rounded-lg border crm-border flex items-center justify-between gap-2">
+                                    <div class="min-w-0">
+                                        <div class="flex flex-wrap items-center gap-1">
+                                            <span class="font-semibold truncate" style="color: var(--text-primary);">{{ $inv->name ?: $inv->email }}</span>
+                                            <span class="text-[10px] crm-badge badge-slate">{{ $inv->role_label ?: 'Team Member' }}</span>
+                                        </div>
+                                        <div class="text-[10px] truncate mt-0.5" style="color: var(--text-muted);">{{ $inv->email }}</div>
                                     </div>
-                                    @if($inv->notified_at)
-                                        <span class="text-[10px] font-bold text-emerald-600">✓ Sent</span>
-                                    @endif
+                                    <div class="flex items-center gap-2 flex-shrink-0">
+                                        @if($inv->notified_at)
+                                            <span class="text-[10px] font-bold text-emerald-600 dark:text-emerald-400">✓ Email Sent</span>
+                                        @elseif($calendarSynced)
+                                            <span class="text-[10px] font-bold text-[#365CF5]">✓ Calendar Invite</span>
+                                        @else
+                                            <span class="text-[10px] font-semibold text-amber-600">Saved</span>
+                                        @endif
+
+                                        @if($meeting->status !== 'cancelled')
+                                            <form method="POST" action="{{ route('meetings.invitees.destroy', [$meeting->id, $inv->id]) }}" onsubmit="return confirm('Remove this invited member?');">
+                                                @csrf
+                                                @method('DELETE')
+                                                <button type="submit" class="text-rose-500 hover:text-rose-700 text-xs font-bold px-1 cursor-pointer" title="Remove">✕</button>
+                                            </form>
+                                        @endif
+                                    </div>
                                 </div>
                             @endforeach
                         </div>
-                    </div>
-                @endif
+                    @else
+                        <p class="text-[11px]" style="color: var(--text-muted);">No additional members invited yet. Click <strong>+ Invite Member</strong> to add a Developer, Marketing, or Designer.</p>
+                    @endif
+
+                    @if($meeting->status !== 'cancelled')
+                        <form id="inline-add-invitee-form" method="POST" action="{{ route('meetings.invitees.store', $meeting->id) }}" class="{{ $errors->has('invitee_email') ? '' : 'hidden' }} p-3 rounded-xl crm-subtle border crm-border space-y-2">
+                            @csrf
+                            <input type="email" name="invitee_email" value="{{ old('invitee_email') }}" required placeholder="member@artxpro.com" class="crm-input text-xs">
+                            <div class="grid grid-cols-2 gap-2">
+                                <input type="text" name="invitee_name" value="{{ old('invitee_name') }}" placeholder="Name (Optional)" class="crm-input text-xs">
+                                <input type="text" name="invitee_role" value="{{ old('invitee_role') }}" placeholder="Role (Developer / Mkt)" class="crm-input text-xs">
+                            </div>
+                            <button type="submit" class="btn-primary text-xs py-1.5 px-3.5 w-full cursor-pointer">Send Meeting Invite</button>
+                        </form>
+                    @endif
+
+                    @if($isLogMailer && $meeting->invitees->isNotEmpty())
+                        <div class="p-2 rounded-lg bg-amber-500/10 border border-amber-500/25 text-[10.5px] text-amber-800 dark:text-amber-200">
+                            {{ $calendarSynced ? 'Google Calendar invitation sent automatically via Google. Configure SMTP (MAIL_MAILER=smtp) in server environment to also send custom CRM HTML emails.' : 'Custom CRM email delivery requires SMTP (MAIL_MAILER=smtp) in server environment variables.' }}
+                        </div>
+                    @endif
+                </div>
             </div>
 
             <!-- Agenda & Notes -->
