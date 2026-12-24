@@ -222,9 +222,9 @@ class GoogleMeetIntegrationTest extends TestCase
         $page->assertOk()
             ->assertSee('Google Calendar &amp; Google Meet', false)
             ->assertSee('hamza.personal@gmail.com')
+            ->assertSee('Connected')
             ->assertSee('Calendar Verified')
             ->assertSee('Google Meet Verified')
-            ->assertSee('All Required Scopes Verified')
             ->assertDontSee('ya29.full-meet-token')
             ->assertDontSee('1//refresh-full-meet')
             ->assertDontSee('Zoom Online Meetings');
@@ -716,13 +716,13 @@ class GoogleMeetIntegrationTest extends TestCase
         $this->assertFalse($conn->reauthorization_required); // API disabled in GCP, not missing OAuth consent
         $this->assertStringContainsString('API is not enabled in your Google Cloud project', (string) $conn->meet_last_error);
 
-        // UI truthfully shows Calendar Verified + Google Meet Error and NEVER shows "All Required Scopes Verified"
+        // UI truthfully shows Connection Error + Calendar Verified + Google Meet Error
         $this->actingAs($this->hamza)
             ->get('/integrations')
             ->assertOk()
+            ->assertSee('Connection Error')
             ->assertSee('Calendar Verified')
             ->assertSee('Google Meet Error')
-            ->assertSee('API is not enabled in your Google Cloud project')
-            ->assertDontSee('All Required Scopes Verified');
+            ->assertSee('API is not enabled in your Google Cloud project');
     }
 }

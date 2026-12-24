@@ -88,9 +88,11 @@ class IntegrationController extends Controller
                 ->orderBy('name')
                 ->get();
 
-            $googleMapsApiKey = (string) (SystemSetting::get('google_maps_api_key') ?: config('services.google_maps.api_key', ''));
+            $googleMapsConfigured = trim((string) (SystemSetting::get('google_maps_api_key') ?: config('services.google_maps.api_key', ''))) !== '';
             $adSources = AdLeadSource::orderBy('id')->get();
             $recentLogs = IntegrationLog::orderByDesc('created_at')->limit(20)->get();
+        } else {
+            $googleMapsConfigured = false;
         }
 
         return view('integrations.index', compact(
@@ -103,7 +105,7 @@ class IntegrationController extends Controller
             'adSources',
             'recentLogs',
             'whatsAppAccount',
-            'googleMapsApiKey'
+            'googleMapsConfigured'
         ));
     }
 
@@ -262,17 +264,21 @@ class IntegrationController extends Controller
             }
         }
 
-        SystemSetting::set('slack_enabled', $request->boolean('slack_enabled') ? '1' : '0', 'slack');
-        foreach (['meeting_scheduled', 'meeting_reminder', 'deal_updates', 'ad_leads', 'daily_reports'] as $evt) {
-            SystemSetting::set('slack_event_' . $evt, $request->boolean('slack_event_' . $evt) ? '1' : '0', 'slack');
+        $enabled = $request->boolean('slack_enabled');
+        SystemSetting::set('slack_enabled', $enabled ? '1' : '0', 'slack');
+
+        if ($request->boolean('update_events')) {
+            foreach (['meeting_scheduled', 'meeting_reminder', 'deal_updates', 'ad_leads', 'daily_reports'] as $evt) {
+                SystemSetting::set('slack_event_' . $evt, $request->boolean('slack_event_' . $evt) ? '1' : '0', 'slack');
+            }
         }
 
         AuditService::log('slack_settings_updated', null, null, [
-            'enabled' => $request->boolean('slack_enabled'),
+            'enabled' => $enabled,
             'channel' => $this->slackService->getChannelName(),
         ], $user);
 
-        return back()->with('success', 'Slack team channel integration settings saved.');
+        return back()->with('success', $enabled ? 'Slack Team Channel connected.' : 'Slack Team Channel disconnected.');
     }
 
     public function testSlack(): RedirectResponse
