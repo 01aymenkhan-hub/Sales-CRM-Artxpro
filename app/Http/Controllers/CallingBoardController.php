@@ -869,11 +869,15 @@ class CallingBoardController extends Controller
                 'can_cancel' => $canManage,
                 'cancel_url' => route('meetings.cancel', $m->id),
                 'can_join' => $canJoin,
-                'has_zoom_link' => !empty($m->zoom_join_url),
+                'meeting_provider' => $m->meeting_provider,
+                'provider_label' => $m->online_provider_label,
+                'is_legacy_zoom' => $m->isLegacyZoom(),
+                'has_meet_link' => !empty($m->effective_join_url),
             ];
 
-            if ($canJoin && !empty($m->zoom_join_url)) {
+            if ($canJoin && !empty($m->effective_join_url)) {
                 $item['join_url'] = route('meetings.join', $m->id);
+                $item['direct_join_url'] = $m->effective_join_url;
             }
 
             return $item;

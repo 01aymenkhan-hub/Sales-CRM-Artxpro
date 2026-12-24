@@ -147,7 +147,9 @@ class NotificationService
         $meetingLabel = $meeting->is_first_meeting ? "{$modeTag} Meeting" : "{$modeTag} Follow-up";
         $locationSummary = $meeting->isPhysical()
             ? (' at ' . ($meeting->location_address ?: 'Client Location'))
-            : ' (Zoom)';
+            : ($meeting->isLegacyZoom()
+                ? ' (Zoom)'
+                : (' (Google Meet' . ($meeting->google_meet_url ? ': ' . $meeting->google_meet_url : '') . ')'));
 
         if ($salesPerson) {
             $localTime = $meeting->getLocalStart($salesPerson->timezone ?: 'Asia/Karachi')->format('M d, Y g:i A T');

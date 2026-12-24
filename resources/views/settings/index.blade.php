@@ -117,7 +117,7 @@
                     <label class="flex items-center justify-between p-3 rounded-xl crm-subtle border crm-border cursor-pointer">
                         <div>
                             <div class="text-sm font-semibold">30-Minute Pre-Call Alerts</div>
-                            <div class="text-xs" style="color: var(--text-muted);">Dispatch urgent reminder 30 minutes before Zoom call start</div>
+                            <div class="text-xs" style="color: var(--text-muted);">Dispatch urgent reminder 30 minutes before Google Meet / Physical meeting start</div>
                         </div>
                         <input type="checkbox" name="reminder_30m_enabled" value="1" {{ $settings['reminder_30m_enabled'] === '1' ? 'checked' : '' }} class="w-4 h-4 rounded text-[#365CF5]">
                     </label>
@@ -180,7 +180,7 @@
                 </div>
 
                 <div class="text-xs pt-1" style="color: var(--text-muted);">
-                    Manage Google Calendar OAuth, Zoom, Slack, Google Maps Places, Paid Ads &amp; WhatsApp in <a href="{{ route('integrations.index') }}" class="text-[#365CF5] font-semibold hover:underline">Integrations &rarr;</a>
+                    Manage unified Google Calendar &amp; Google Meet OAuth, Slack, Google Maps Places, Paid Ads &amp; WhatsApp in <a href="{{ route('integrations.index') }}" class="text-[#365CF5] font-semibold hover:underline">Integrations &rarr;</a>
                 </div>
             </div>
         </div>

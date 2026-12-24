@@ -65,6 +65,7 @@ class DayShiftRolesAndCleanupTest extends TestCase
         $this->actingAs($this->head)->get('/gamification/history')->assertStatus(404);
         $this->actingAs($this->head)->get('/meeting-qualifications')->assertStatus(404);
         $this->actingAs($this->head)->get('/integrations/clickup/connect')->assertStatus(404);
+        $this->actingAs($this->head)->post('/integrations/zoom/connect')->assertStatus(404);
     }
 
     public function test_theme_switcher_supports_only_light_and_dark_and_rejects_gamification(): void

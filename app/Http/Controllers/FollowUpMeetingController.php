@@ -15,7 +15,6 @@ use App\Services\DncService;
 use App\Services\GoogleCalendarService;
 use App\Services\NotificationService;
 use App\Services\SlackService;
-use App\Services\ZoomService;
 use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -27,7 +26,6 @@ class FollowUpMeetingController extends Controller
 {
     public function __construct(
         protected CloserAvailabilityService $availabilityService,
-        protected ZoomService $zoomService,
         protected GoogleCalendarService $googleCalendarService,
         protected NotificationService $notificationService,
         protected DncService $dncService,
@@ -44,9 +42,12 @@ class FollowUpMeetingController extends Controller
         $defaultDuration = (int) SystemSetting::get('default_meeting_duration', '60');
         $timezones = \DateTimeZone::listIdentifiers();
         $salesHeads = $this->availabilityService->getAllActiveSalesHeads();
+        $salesHeads->load('calendarConnection');
         $googleMapsApiKey = trim((string) (SystemSetting::get('google_maps_api_key') ?: config('services.google_maps.api_key', '')));
+        $googleConfigured = $this->googleCalendarService->isConfigured();
+        $myGoogleConnection = $user->calendarConnection;
 
-        return view('meetings.followup_create', compact('lead', 'defaultDuration', 'timezones', 'salesHeads', 'googleMapsApiKey'));
+        return view('meetings.followup_create', compact('lead', 'defaultDuration', 'timezones', 'salesHeads', 'googleMapsApiKey', 'googleConfigured', 'myGoogleConnection'));
     }
 
     public function store(Request $request, Lead $lead): RedirectResponse
@@ -103,6 +104,16 @@ class FollowUpMeetingController extends Controller
         }
 
         $salesPerson = $user->isSalesPerson() ? $user : ($lead->assignedSalesPerson ?? $user);
+        $organizerUser = $salesPerson ?? $salesHead;
+
+        if ($validated['meeting_mode'] === 'online' && $this->googleCalendarService->isConfigured()) {
+            $orgCheck = $this->googleCalendarService->validateOrganizerForOnlineBooking($salesPerson, $salesHead);
+            if (!$orgCheck['ok']) {
+                return back()->withInput()->withErrors(['meeting_mode' => (string) $orgCheck['message']]);
+            }
+            $organizerUser = $orgCheck['organizer'] ?? $organizerUser;
+        }
+
         $mapsUrl = $validated['meeting_mode'] === 'physical'
             ? (!empty($validated['location_maps_url']) ? trim($validated['location_maps_url']) : Meeting::buildGoogleMapsUrl(
                 $validated['location_address'] ?? null,
@@ -114,11 +125,21 @@ class FollowUpMeetingController extends Controller
 
         $conflictError = null;
         $meeting = DB::transaction(function () use (
-            $lead, $salesPerson, $salesHead, $startUtc, $endUtc, $duration, $validated, $mapsUrl, $user, &$conflictError
+            $lead, $salesPerson, $salesHead, $organizerUser, $startUtc, $endUtc, $duration, $validated, $mapsUrl, $user, &$conflictError
         ) {
             User::whereKey($salesHead->id)->lockForUpdate()->first();
             if ($salesPerson->id !== $salesHead->id) {
                 User::whereKey($salesPerson->id)->lockForUpdate()->first();
+            }
+
+            $duplicateForLead = Meeting::where('lead_id', $lead->id)
+                ->where('status', 'confirmed')
+                ->where('scheduled_start_utc', '<', $endUtc)
+                ->where('scheduled_end_utc', '>', $startUtc)
+                ->exists();
+            if ($duplicateForLead) {
+                $conflictError = 'A confirmed meeting for this lead is already scheduled during this time slot.';
+                return null;
             }
 
             if ($msg = $this->availabilityService->hasHardSchedulingConflict($salesHead, $startUtc, $endUtc)) {
@@ -130,18 +151,22 @@ class FollowUpMeetingController extends Controller
                 return null;
             }
 
+            $isPhysical = $validated['meeting_mode'] === 'physical';
             $meeting = Meeting::create([
                 'lead_id' => $lead->id,
                 'booked_by_id' => $user->id,
                 'sales_person_id' => $salesPerson->isSalesPerson() ? $salesPerson->id : null,
                 'closer_id' => $salesPerson->id,
                 'sales_head_id' => $salesHead->id,
+                'organizer_user_id' => $organizerUser?->id,
                 'meeting_mode' => $validated['meeting_mode'],
-                'location_address' => $validated['meeting_mode'] === 'physical' ? trim((string) $validated['location_address']) : null,
-                'location_details' => $validated['meeting_mode'] === 'physical' && !empty($validated['location_details']) ? trim((string) $validated['location_details']) : null,
-                'location_place_id' => $validated['meeting_mode'] === 'physical' ? ($validated['location_place_id'] ?? null) : null,
-                'location_lat' => $validated['meeting_mode'] === 'physical' ? ($validated['location_lat'] ?? null) : null,
-                'location_lng' => $validated['meeting_mode'] === 'physical' ? ($validated['location_lng'] ?? null) : null,
+                'meeting_provider' => $isPhysical ? Meeting::PROVIDER_PHYSICAL : Meeting::PROVIDER_GOOGLE_MEET,
+                'google_meet_status' => $isPhysical ? 'not_applicable' : 'pending',
+                'location_address' => $isPhysical ? trim((string) $validated['location_address']) : null,
+                'location_details' => $isPhysical && !empty($validated['location_details']) ? trim((string) $validated['location_details']) : null,
+                'location_place_id' => $isPhysical ? ($validated['location_place_id'] ?? null) : null,
+                'location_lat' => $isPhysical ? ($validated['location_lat'] ?? null) : null,
+                'location_lng' => $isPhysical ? ($validated['location_lng'] ?? null) : null,
                 'location_maps_url' => $mapsUrl,
                 'title' => ucfirst($validated['meeting_type']) . ' Meeting: ' . $lead->business_name,
                 'agenda' => $validated['agenda'],
@@ -203,14 +228,13 @@ class FollowUpMeetingController extends Controller
             return back()->withInput()->withErrors(['meeting_time' => $conflictError ?: 'Selected time slot has a scheduling conflict.']);
         }
 
-        if ($meeting->isOnline()) {
-            $this->zoomService->createMeeting($meeting);
-        }
         $this->googleCalendarService->syncMeeting($meeting);
+        $meeting->refresh();
+
         $this->notificationService->notifyMeetingScheduled($meeting);
         $this->slackService->notifyMeetingScheduled($meeting);
         SendMeetingInvitationEmailsJob::dispatch($meeting->id);
 
-        return redirect()->route('meetings.show', $meeting->id)->with('success', 'Follow-up meeting booked and email invitations sent!');
+        return redirect()->route('meetings.show', $meeting->id)->with('success', 'Follow-up meeting booked, Google Calendar synced, and invitations sent!');
     }
 }

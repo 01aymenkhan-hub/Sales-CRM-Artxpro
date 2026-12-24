@@ -48,7 +48,7 @@
                     Close faster on WhatsApp, calls &amp; in-person meetings.
                 </h1>
                 <p class="mt-5 text-base text-slate-300 leading-relaxed">
-                    Built exclusively for Sales Head &amp; Sales Persons: Paid-Ad lead distribution, Official WhatsApp Cloud Control Center, Online Zoom &amp; Physical Google Maps meetings, payment-receipt-verified deals, post-close project delivery, and automated 6:30 PM daily EOD reports.
+                    Built exclusively for Sales Head &amp; Sales Persons: Paid-Ad lead distribution, Official WhatsApp Cloud Control Center, Online Google Meet &amp; Physical Google Maps meetings, payment-receipt-verified deals, post-close project delivery, and automated 6:30 PM daily EOD reports.
                 </p>
 
                 <div class="grid grid-cols-2 gap-4 mt-10">

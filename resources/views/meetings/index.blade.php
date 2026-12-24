@@ -1,15 +1,15 @@
 @extends('layouts.app')
 
 @section('title', 'Meetings (Online & Physical)')
-@section('header_title', 'Meetings — Online (Zoom) & Physical')
-@section('header_subtitle', 'All meetings include Sales Head · Track locations, Zoom links, invitees & outcomes')
+@section('header_title', 'Meetings — Online (Google Meet) & Physical')
+@section('header_subtitle', 'All meetings include Sales Head · Track Google Meet links, locations, invitees & outcomes')
 
 @section('content')
 <div class="space-y-6">
     <!-- Mode Summary Strip -->
     <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <div class="crm-card p-4"><div class="text-xs font-bold uppercase" style="color: var(--text-muted);">Total Meetings</div><div class="font-display font-extrabold text-2xl mt-1">{{ $modeSummary['total'] }}</div></div>
-        <div class="crm-card p-4 border-l-4 border-l-[#365CF5]"><div class="text-xs font-bold uppercase text-[#365CF5]">Online (Zoom)</div><div class="font-display font-extrabold text-2xl mt-1">{{ $modeSummary['online'] }}</div></div>
+        <div class="crm-card p-4 border-l-4 border-l-[#365CF5]"><div class="text-xs font-bold uppercase text-[#365CF5]">Online (Google Meet)</div><div class="font-display font-extrabold text-2xl mt-1">{{ $modeSummary['online'] }}</div></div>
         <div class="crm-card p-4 border-l-4 border-l-amber-500"><div class="text-xs font-bold uppercase text-amber-600">Physical (In-Person)</div><div class="font-display font-extrabold text-2xl mt-1">{{ $modeSummary['physical'] }}</div></div>
         <div class="crm-card p-4 border-l-4 border-l-emerald-500"><div class="text-xs font-bold uppercase text-emerald-600">Upcoming Confirmed</div><div class="font-display font-extrabold text-2xl mt-1">{{ $modeSummary['upcoming'] }}</div></div>
     </div>
@@ -20,7 +20,7 @@
             <input type="text" name="search" value="{{ request('search') }}" placeholder="Search company, location, client..." class="crm-input text-xs w-full sm:w-64">
             <select name="meeting_mode" class="crm-select text-xs w-auto">
                 <option value="">All Modes</option>
-                <option value="online" {{ request('meeting_mode') === 'online' ? 'selected' : '' }}>Online (Zoom)</option>
+                <option value="online" {{ request('meeting_mode') === 'online' ? 'selected' : '' }}>Online (Google Meet)</option>
                 <option value="physical" {{ request('meeting_mode') === 'physical' ? 'selected' : '' }}>Physical</option>
             </select>
             <select name="status" class="crm-select text-xs w-auto">
@@ -72,11 +72,18 @@
                                         <a href="{{ $meeting->effective_maps_url }}" target="_blank" class="text-[11px] font-semibold text-[#365CF5] hover:underline">Open Google Maps ↗</a>
                                     @endif
                                 @else
-                                    <span class="crm-badge badge-blue text-[10px]">Online</span>
-                                    @if($meeting->zoom_join_url && $meeting->status === 'confirmed')
-                                        <div class="mt-1">
-                                            <a href="{{ route('meetings.join', $meeting->id) }}" target="_blank" class="text-[11px] font-semibold text-emerald-600 hover:underline">Join Zoom ↗</a>
+                                    <span class="crm-badge {{ $meeting->isLegacyZoom() ? 'badge-slate' : 'badge-blue' }} text-[10px]">
+                                        {{ $meeting->isLegacyZoom() ? 'Zoom (Historical)' : 'Google Meet' }}
+                                    </span>
+                                    @if($meeting->effective_join_url && $meeting->status === 'confirmed')
+                                        <div class="mt-1 flex items-center gap-2">
+                                            <a href="{{ route('meetings.join', $meeting->id) }}" target="_blank" rel="noopener" class="text-[11px] font-semibold text-emerald-600 hover:underline">
+                                                {{ $meeting->isLegacyZoom() ? 'Join Zoom ↗' : 'Join Google Meet ↗' }}
+                                            </a>
+                                            <button type="button" onclick="navigator.clipboard.writeText(@js($meeting->effective_join_url)); this.textContent='Copied!'; setTimeout(()=>this.textContent='Copy',1500);" class="text-[10px] font-semibold text-[#365CF5] hover:underline cursor-pointer">Copy</button>
                                         </div>
+                                    @elseif($meeting->status === 'confirmed')
+                                        <div class="text-[11px] mt-1" style="color: var(--text-muted);">Meet link pending</div>
                                     @endif
                                 @endif
                             </td>

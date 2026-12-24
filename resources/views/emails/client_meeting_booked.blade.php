@@ -32,7 +32,7 @@
                     </tr>
                     <tr>
                         <td style="color:#6b7280;font-weight:600;border-bottom:1px solid #e5e7eb;">Format</td>
-                        <td style="color:#111827;border-bottom:1px solid #e5e7eb;">{{ $meeting->isPhysical() ? 'In-Person Meeting' : 'Online Video Consultation' }}</td>
+                        <td style="color:#111827;border-bottom:1px solid #e5e7eb;">{{ $meeting->isPhysical() ? 'In-Person Meeting' : ($meeting->isLegacyZoom() ? 'Online Video Consultation (Zoom)' : 'Online Video Consultation (Google Meet)') }}</td>
                     </tr>
                     @if($meeting->isPhysical())
                         <tr>
@@ -57,11 +57,14 @@
                             View Directions on Google Maps
                         </a>
                     </p>
-                @elseif(!$meeting->isPhysical() && $meeting->zoom_join_url)
-                    <p style="margin:0 0 18px;">
-                        <a href="{{ $meeting->zoom_join_url }}" style="display:inline-block;background:#0f766e;color:#ffffff;text-decoration:none;padding:11px 20px;border-radius:8px;font-weight:600;font-size:14px;">
-                            Join Meeting Link
+                @elseif(!$meeting->isPhysical() && $meeting->effective_join_url)
+                    <p style="margin:0 0 10px;">
+                        <a href="{{ $meeting->effective_join_url }}" style="display:inline-block;background:#0f766e;color:#ffffff;text-decoration:none;padding:11px 20px;border-radius:8px;font-weight:600;font-size:14px;">
+                            {{ $meeting->isLegacyZoom() ? 'Join Zoom Meeting' : 'Join Google Meet' }}
                         </a>
+                    </p>
+                    <p style="margin:0 0 18px;font-size:12px;color:#4b5563;word-break:break-all;">
+                        Direct Link: <a href="{{ $meeting->effective_join_url }}" style="color:#0f766e;">{{ $meeting->effective_join_url }}</a>
                     </p>
                 @endif
 

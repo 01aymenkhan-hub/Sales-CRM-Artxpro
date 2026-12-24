@@ -2,52 +2,164 @@
 
 @section('title', 'Integrations')
 @section('header_title', 'Integrations & Connected Channels')
-@section('header_subtitle', 'Google Calendar (All Team), Zoom, Slack Shared Channel, Google Maps Places, Paid Ads & WhatsApp Cloud API')
+@section('header_subtitle', 'Unified Google Calendar & Google Meet (All Team), WhatsApp Cloud API, Slack Shared Channel, Google Maps Places & Paid Ads')
 
 @section('content')
 <div class="space-y-6">
-    <!-- Row 1: Google Calendar (Unlocked for BOTH Sales Head & Sales Person!) + WhatsApp Control Center -->
-    <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
-        <div class="crm-card p-5 flex flex-col justify-between gap-4">
-            <div>
-                <div class="flex items-center justify-between gap-2">
-                    <div class="flex items-center gap-2.5">
-                        <span class="w-10 h-10 rounded-xl bg-blue-500/15 text-[#365CF5] flex items-center justify-center">
-                            <i data-lucide="calendar-days" class="w-5 h-5"></i>
+    <!-- Row 1: Combined Google Calendar & Google Meet Panel (Single OAuth per user) + WhatsApp Control Center -->
+    <div class="grid grid-cols-1 xl:grid-cols-12 gap-5">
+        <!-- Combined Google Calendar & Google Meet Integration Panel -->
+        <div class="crm-card p-5 xl:col-span-7 flex flex-col justify-between gap-4">
+            <div class="space-y-4">
+                <div class="flex flex-wrap items-start justify-between gap-3">
+                    <div class="flex items-center gap-3">
+                        <span class="w-11 h-11 rounded-xl bg-blue-500/15 text-[#365CF5] flex items-center justify-center flex-shrink-0">
+                            <i data-lucide="video" class="w-5 h-5"></i>
                         </span>
                         <div>
-                            <h2 class="font-display font-bold text-base" style="color: var(--text-primary);">Google Calendar Sync</h2>
-                            <p class="text-xs" style="color: var(--text-muted);">Available for both Sales Head &amp; Sales Persons</p>
+                            <h2 class="font-display font-bold text-base" style="color: var(--text-primary);">Google Calendar &amp; Google Meet</h2>
+                            <p class="text-xs" style="color: var(--text-muted);">Single per-user Google OAuth · Automatic Meet links, Calendar sync &amp; attendee invites</p>
                         </div>
                     </div>
-                    <span class="crm-badge {{ $googleConnection ? 'badge-emerald' : 'badge-slate' }}">
-                        {{ $googleConnection ? 'Connected' : 'Not Connected' }}
-                    </span>
+
+                    <div class="flex flex-wrap items-center gap-1.5">
+                        @if($googleConnection && $googleConnection->sync_status === 'connected')
+                            <span class="crm-badge badge-emerald">Calendar Connected</span>
+                            @if($googleConnection->hasMeetScopes())
+                                <span class="crm-badge badge-blue">Google Meet Authorized</span>
+                            @else
+                                <span class="crm-badge badge-amber">Meet Reauth Needed</span>
+                            @endif
+                        @elseif($googleConnection && $googleConnection->sync_status === 'error')
+                            <span class="crm-badge badge-rose">Connection Error</span>
+                        @else
+                            <span class="crm-badge badge-slate">Not Connected</span>
+                        @endif
+                    </div>
                 </div>
-                <p class="text-xs mt-3" style="color: var(--text-secondary);">
-                    Automatically creates Google Calendar events for both Online (Zoom) and Physical (Google Maps address) meetings, including invited developers/marketing members.
-                </p>
-                @if($googleConnection)
-                    <div class="mt-3 p-3 rounded-xl bg-emerald-500/10 text-xs text-emerald-700 dark:text-emerald-300">
-                        Connected Calendar: <strong>{{ $googleConnection->calendar_id ?: 'Primary' }}</strong>
+
+                @if(!$googleConfigured)
+                    <div class="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-800 dark:text-amber-200 flex items-start gap-2">
+                        <i data-lucide="alert-triangle" class="w-4 h-4 mt-0.5 flex-shrink-0"></i>
+                        <div>
+                            <strong>Google OAuth credentials not detected in environment.</strong> Configure <code>GOOGLE_CLIENT_ID</code> and <code>GOOGLE_CLIENT_SECRET</code> in your server environment variables, then connect your account here.
+                        </div>
                     </div>
                 @endif
+
+                @if($googleConnection)
+                    <!-- Connected Account Metadata Grid -->
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 p-3.5 rounded-xl crm-subtle border crm-border text-xs">
+                        <div class="min-w-0">
+                            <div class="text-[10px] font-bold uppercase tracking-wider" style="color: var(--text-muted);">Connected Google Account</div>
+                            <div class="font-bold mt-0.5 truncate" style="color: var(--text-primary);" title="{{ $googleConnection->google_email }}">
+                                {{ $googleConnection->google_email ?: auth()->user()->email }}
+                            </div>
+                            <div class="text-[11px] mt-0.5" style="color: var(--text-muted);">Calendar: {{ $googleConnection->calendar_id ?: 'primary' }}</div>
+                        </div>
+                        <div>
+                            <div class="text-[10px] font-bold uppercase tracking-wider" style="color: var(--text-muted);">Last Successful Sync</div>
+                            <div class="font-semibold mt-0.5" style="color: var(--text-primary);">
+                                {{ $googleConnection->last_synced_at ? $googleConnection->last_synced_at->timezone('Asia/Karachi')->format('M d, g:i A') . ' PKT' : 'Never' }}
+                            </div>
+                            <div class="text-[11px] mt-0.5" style="color: var(--text-muted);">
+                                Tested: {{ $googleConnection->last_tested_at ? $googleConnection->last_tested_at->diffForHumans() : 'Not tested' }}
+                            </div>
+                        </div>
+                        <div>
+                            <div class="text-[10px] font-bold uppercase tracking-wider" style="color: var(--text-muted);">Permission Status</div>
+                            <div class="font-semibold mt-0.5 {{ $googleConnection->needsReauthorization() ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400' }}">
+                                {{ $googleConnection->needsReauthorization() ? 'Additional Permissions Needed' : 'All Required Scopes Granted' }}
+                            </div>
+                            <div class="text-[11px] mt-0.5" style="color: var(--text-muted);">
+                                Refresh Token: {{ !empty($googleConnection->refresh_token) ? 'Stored (Encrypted)' : 'Missing' }}
+                            </div>
+                        </div>
+                    </div>
+
+                    @if($googleConnection->needsReauthorization())
+                        <div class="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-800 dark:text-amber-200 flex flex-wrap items-center justify-between gap-2">
+                            <div class="flex items-start gap-2">
+                                <i data-lucide="shield-alert" class="w-4 h-4 mt-0.5 flex-shrink-0"></i>
+                                <span>Reauthorization required to grant updated Google Meet permissions or restore offline token refresh.</span>
+                            </div>
+                            <a href="{{ route('integrations.google.reconnect') }}" class="btn-primary text-xs py-1.5 px-3">Reconnect Account</a>
+                        </div>
+                    @endif
+
+                    @if($googleConnection->last_error)
+                        <div class="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-700 dark:text-rose-300 flex items-start gap-2">
+                            <i data-lucide="x-circle" class="w-4 h-4 mt-0.5 flex-shrink-0"></i>
+                            <div class="min-w-0 break-words">
+                                <strong>Last Integration Error:</strong> {{ $googleConnection->last_error }}
+                            </div>
+                        </div>
+                    @endif
+                @else
+                    <p class="text-xs leading-relaxed" style="color: var(--text-secondary);">
+                        Connect your Google Account once to enable both <strong>Google Calendar synchronization</strong> and automatic <strong>Google Meet link generation</strong> for every online Day-Shift meeting, including attendee invites for Sales Head, clients, and developers/marketing members.
+                    </p>
+                @endif
+
+                <!-- Permission Scope Status Checklist -->
+                <div class="space-y-1.5">
+                    <div class="text-[11px] font-bold uppercase tracking-wider" style="color: var(--text-muted);">OAuth Scope Permissions</div>
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        @foreach($googleScopeStatus as $item)
+                            <div class="p-2.5 rounded-xl border crm-border text-xs flex items-start gap-2">
+                                <span class="mt-0.5 flex-shrink-0 {{ $item['granted'] ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400' }}">
+                                    <i data-lucide="{{ $item['granted'] ? 'check-circle-2' : 'circle' }}" class="w-4 h-4"></i>
+                                </span>
+                                <div class="min-w-0">
+                                    <div class="font-semibold leading-snug" style="color: var(--text-primary);">{{ $item['label'] }}</div>
+                                    <div class="text-[10px] leading-snug mt-0.5" style="color: var(--text-muted);">{{ $item['purpose'] }}</div>
+                                </div>
+                            </div>
+                        @endforeach
+                    </div>
+                </div>
+
+                <!-- Callback URL & Workspace Recording Info -->
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-[11px]">
+                    <div class="p-2.5 rounded-xl bg-slate-100 dark:bg-slate-900 font-mono break-all" style="color: var(--text-secondary);">
+                        <span class="font-sans font-bold uppercase text-[10px] block mb-0.5" style="color: var(--text-muted);">OAuth Callback URL</span>
+                        {{ $googleRedirectUri }}
+                    </div>
+                    <div class="p-2.5 rounded-xl crm-subtle border crm-border" style="color: var(--text-secondary);">
+                        <span class="font-bold uppercase text-[10px] block mb-0.5" style="color: var(--text-muted);">Recording &amp; Transcription Notice</span>
+                        Recording and transcription require an eligible Google Workspace subscription. Standard free Gmail accounts support Calendar sync &amp; Google Meet links.
+                    </div>
+                </div>
             </div>
+
+            <!-- Action Buttons -->
             <div class="flex flex-wrap items-center gap-2 pt-3 border-t crm-border">
                 @if($googleConnection)
-                    <form method="POST" action="{{ route('integrations.google.disconnect') }}">
+                    <form method="POST" action="{{ route('integrations.google.test') }}">
                         @csrf
-                        <button type="submit" class="btn-danger text-xs py-2 px-4 cursor-pointer">Disconnect Calendar</button>
+                        <button type="submit" class="btn-primary text-xs py-2 px-4 cursor-pointer">
+                            <i data-lucide="activity" class="w-3.5 h-3.5"></i> Test Connection
+                        </button>
+                    </form>
+                    <a href="{{ route('integrations.google.reconnect') }}" class="btn-secondary text-xs py-2 px-4">
+                        <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i> Reconnect Account
+                    </a>
+                    <form method="POST" action="{{ route('integrations.google.disconnect') }}" onsubmit="return confirm('Disconnect your Google Account and revoke stored tokens? Existing meetings will stay in CRM history.');">
+                        @csrf
+                        <button type="submit" class="btn-danger text-xs py-2 px-4 cursor-pointer">
+                            <i data-lucide="unlink" class="w-3.5 h-3.5"></i> Disconnect Account
+                        </button>
                     </form>
                 @else
-                    <a href="{{ route('integrations.google.connect') }}" class="btn-primary text-xs py-2 px-4">
-                        <i data-lucide="link" class="w-3.5 h-3.5"></i> Connect My Google Calendar
+                    <a href="{{ route('integrations.google.connect') }}" class="btn-primary text-xs py-2.5 px-5">
+                        <i data-lucide="link" class="w-3.5 h-3.5"></i> Connect Google Account
                     </a>
                 @endif
             </div>
         </div>
 
-        <div class="crm-card p-5 flex flex-col justify-between gap-4">
+        <!-- WhatsApp Control Center Card -->
+        <div class="crm-card p-5 xl:col-span-5 flex flex-col justify-between gap-4">
             <div>
                 <div class="flex items-center justify-between gap-2">
                     <div class="flex items-center gap-2.5">
@@ -63,7 +175,7 @@
                         {{ ($whatsAppAccount?->mode ?? 'sandbox') === 'official' ? 'Official Live' : 'Sandbox Mode' }}
                     </span>
                 </div>
-                <p class="text-xs mt-3" style="color: var(--text-secondary);">
+                <p class="text-xs mt-3 leading-relaxed" style="color: var(--text-secondary);">
                     Supports full 2-way CRM messaging, voice notes, call recordings, labels, quick replies, and Meta Coexistence phone echo sync. Plug in your Meta Business credentials anytime when ready.
                 </p>
                 <div class="mt-3 p-2.5 rounded-xl bg-slate-100 dark:bg-slate-900 text-[11px] font-mono break-all" style="color: var(--text-secondary);">
@@ -79,7 +191,7 @@
     </div>
 
     @if(auth()->user()->isAdmin())
-    <!-- Row 2: Slack Single Shared Team Channel + Zoom Server-to-Server OAuth -->
+    <!-- Row 2: Slack Single Shared Team Channel + Team Google Account Status Overview -->
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
         <!-- Slack Single Shared Channel -->
         <div class="crm-card p-5 space-y-4">
@@ -90,7 +202,7 @@
                     </span>
                     <div>
                         <h2 class="font-display font-bold text-base" style="color: var(--text-primary);">Slack Team Channel Alerts</h2>
-                        <p class="text-xs" style="color: var(--text-muted);">Single shared channel for Sales Head &amp; Sales Persons</p>
+                        <p class="text-xs" style="color: var(--text-muted);">Single shared channel for Sales Head &amp; Sales Persons (Google Meet + Physical)</p>
                     </div>
                 </div>
                 <span class="crm-badge {{ ($slackConfig['enabled'] ?? false) && ($slackConfig['configured'] ?? false) ? 'badge-emerald' : 'badge-slate' }}">
@@ -122,7 +234,7 @@
                 </div>
 
                 <div class="grid grid-cols-2 gap-2 pt-1 text-xs">
-                    <label class="inline-flex items-center gap-1.5 cursor-pointer"><input type="checkbox" name="slack_event_meeting_scheduled" value="1" {{ ($slackConfig['event_meeting_scheduled'] ?? true) ? 'checked' : '' }}> Meeting Scheduled</label>
+                    <label class="inline-flex items-center gap-1.5 cursor-pointer"><input type="checkbox" name="slack_event_meeting_scheduled" value="1" {{ ($slackConfig['event_meeting_scheduled'] ?? true) ? 'checked' : '' }}> Google Meet &amp; Physical Bookings</label>
                     <label class="inline-flex items-center gap-1.5 cursor-pointer"><input type="checkbox" name="slack_event_meeting_reminder" value="1" {{ ($slackConfig['event_meeting_reminder'] ?? true) ? 'checked' : '' }}> Meeting Reminders</label>
                     <label class="inline-flex items-center gap-1.5 cursor-pointer"><input type="checkbox" name="slack_event_deal_updates" value="1" {{ ($slackConfig['event_deal_updates'] ?? true) ? 'checked' : '' }}> Deal Submitted / Won</label>
                     <label class="inline-flex items-center gap-1.5 cursor-pointer"><input type="checkbox" name="slack_event_ad_leads" value="1" {{ ($slackConfig['event_ad_leads'] ?? true) ? 'checked' : '' }}> Paid Ad Leads</label>
@@ -136,48 +248,48 @@
             </form>
         </div>
 
-        <!-- Zoom S2S OAuth -->
+        <!-- Team Individual Google Calendar & Google Meet Connections (Sales Head Oversight) -->
         <div class="crm-card p-5 space-y-4">
-            <div class="flex items-center justify-between">
+            <div class="flex items-center justify-between gap-2">
                 <div class="flex items-center gap-2.5">
-                    <span class="w-10 h-10 rounded-xl bg-sky-500/15 text-sky-600 flex items-center justify-center">
-                        <i data-lucide="video" class="w-5 h-5"></i>
+                    <span class="w-10 h-10 rounded-xl bg-sky-500/15 text-sky-600 dark:text-sky-400 flex items-center justify-center">
+                        <i data-lucide="users" class="w-5 h-5"></i>
                     </span>
                     <div>
-                        <h2 class="font-display font-bold text-base" style="color: var(--text-primary);">Zoom Online Meetings</h2>
-                        <p class="text-xs" style="color: var(--text-muted);">Server-to-Server OAuth auto-provisions Zoom links</p>
+                        <h2 class="font-display font-bold text-base" style="color: var(--text-primary);">Team Google Connections</h2>
+                        <p class="text-xs" style="color: var(--text-muted);">Each team member connects their own Google account individually</p>
                     </div>
                 </div>
-                <span class="crm-badge {{ ($zoomSummary['connected'] ?? false) ? 'badge-emerald' : 'badge-slate' }}">
-                    {{ ($zoomSummary['connected'] ?? false) ? 'Connected' : 'Not Connected' }}
-                </span>
             </div>
 
-            <form method="POST" action="{{ route('integrations.settings.update') }}" class="space-y-3">
-                @csrf
-                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    <div>
-                        <label class="crm-label">Zoom Account ID</label>
-                        <input type="text" name="zoom_account_id" value="{{ $settings['zoom_account_id'] ?? '' }}" class="crm-input text-xs">
+            <div class="space-y-2.5">
+                @foreach($teamGoogleConnections as $member)
+                    @php $mConn = $member->calendarConnection; @endphp
+                    <div class="p-3 rounded-xl border crm-border flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <div class="min-w-0">
+                            <div class="font-bold flex items-center gap-1.5" style="color: var(--text-primary);">
+                                <span>{{ $member->clean_name }}</span>
+                                <span class="crm-badge badge-slate text-[10px]">{{ $member->short_role_label }}</span>
+                            </div>
+                            <div class="text-[11px] truncate mt-0.5" style="color: var(--text-muted);">
+                                {{ $mConn?->google_email ?: 'Not connected yet' }}
+                            </div>
+                        </div>
+                        <div class="flex flex-wrap items-center gap-1.5">
+                            @if($mConn && $mConn->sync_status === 'connected')
+                                <span class="crm-badge badge-emerald text-[10px]">Calendar OK</span>
+                                <span class="crm-badge {{ $mConn->hasMeetScopes() ? 'badge-blue' : 'badge-amber' }} text-[10px]">
+                                    {{ $mConn->hasMeetScopes() ? 'Meet OK' : 'Reauth Needed' }}
+                                </span>
+                            @elseif($mConn && $mConn->sync_status === 'error')
+                                <span class="crm-badge badge-rose text-[10px]">Error</span>
+                            @else
+                                <span class="crm-badge badge-slate text-[10px]">Disconnected</span>
+                            @endif
+                        </div>
                     </div>
-                    <div>
-                        <label class="crm-label">Zoom Client ID</label>
-                        <input type="text" name="zoom_client_id" value="{{ $settings['zoom_client_id'] ?? '' }}" class="crm-input text-xs">
-                    </div>
-                </div>
-                <div>
-                    <label class="crm-label">Zoom Client Secret (Leave blank to keep)</label>
-                    <input type="password" name="zoom_client_secret" placeholder="••••••••" class="crm-input text-xs">
-                </div>
-                <div class="flex flex-wrap gap-3 text-xs">
-                    <label class="inline-flex items-center gap-1.5 cursor-pointer"><input type="checkbox" name="zoom_waiting_room" value="1" {{ ($settings['zoom_waiting_room'] ?? '1') === '1' ? 'checked' : '' }}> Waiting Room</label>
-                    <label class="inline-flex items-center gap-1.5 cursor-pointer"><input type="checkbox" name="zoom_mute_upon_entry" value="1" {{ ($settings['zoom_mute_upon_entry'] ?? '1') === '1' ? 'checked' : '' }}> Mute Upon Entry</label>
-                </div>
-                <div class="flex flex-wrap gap-2 pt-2">
-                    <button type="submit" class="btn-primary text-xs py-2 px-4 cursor-pointer">Save Zoom Config</button>
-                    <button type="submit" formaction="{{ route('integrations.zoom.test') }}" class="btn-secondary text-xs py-2 px-3 cursor-pointer">Test Zoom</button>
-                </div>
-            </form>
+                @endforeach
+            </div>
         </div>
     </div>
 

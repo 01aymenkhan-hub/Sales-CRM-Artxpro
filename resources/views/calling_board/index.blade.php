@@ -1467,7 +1467,7 @@ function renderBookedMeetingsInBookMeetingPanel(meetings) {
                     ` : ''}
                     ${m.can_join && m.join_url ? `
                         <a href="${esc(m.join_url)}" target="_blank" rel="noopener" class="btn-primary !py-1 !px-2.5 text-[11px]">
-                            <i data-lucide="video" class="w-3 h-3"></i> Join Zoom
+                            <i data-lucide="video" class="w-3 h-3"></i> ${m.is_legacy_zoom ? 'Join Zoom (Legacy)' : 'Join Google Meet'}
                         </a>
                     ` : ''}
                 </div>
@@ -1706,7 +1706,7 @@ function renderLeadPanel(data) {
                 </div>
                 ${m.can_join && m.join_url ? `
                     <a href="${esc(m.join_url)}" target="_blank" rel="noopener" class="inline-flex items-center gap-1 text-[11px] font-semibold text-[#365CF5] hover:underline">
-                        <i data-lucide="video" class="w-3 h-3"></i> Join Zoom
+                        <i data-lucide="video" class="w-3 h-3"></i> ${m.is_legacy_zoom ? 'Join Zoom (Legacy)' : 'Join Google Meet'}
                     </a>
                 ` : ''}
             </div>

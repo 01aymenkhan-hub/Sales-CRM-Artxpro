@@ -2,7 +2,7 @@
 
 @section('title', 'Meeting Calendar')
 @section('header_title', 'Interactive Meeting Calendar')
-@section('header_subtitle', 'Online (Zoom) & Physical (Google Maps) schedule with Google Calendar sync for Sales Head & Sales Persons')
+@section('header_subtitle', 'Online (Google Meet) & Physical (Google Maps) schedule with Google Calendar sync for Sales Head & Sales Persons')
 
 @section('content')
 <div class="space-y-6 animate-fade-up">
@@ -40,7 +40,7 @@
                 @endif
                 <select name="meeting_mode" onchange="this.form.submit()" class="crm-select !w-auto text-xs py-1.5">
                     <option value="">Online &amp; Physical</option>
-                    <option value="online" {{ request('meeting_mode') === 'online' ? 'selected' : '' }}>Online (Zoom)</option>
+                    <option value="online" {{ request('meeting_mode') === 'online' ? 'selected' : '' }}>Online (Google Meet)</option>
                     <option value="physical" {{ request('meeting_mode') === 'physical' ? 'selected' : '' }}>Physical</option>
                 </select>
                 <select name="status" onchange="this.form.submit()" class="crm-select !w-auto text-xs py-1.5">
@@ -51,9 +51,9 @@
                 </select>
             </form>
 
-            <a href="{{ route('integrations.index') }}" class="crm-badge {{ $googleConnected ? 'badge-emerald' : 'badge-amber' }} py-1.5 px-3">
+            <a href="{{ route('integrations.index') }}" class="crm-badge {{ $googleConnected ? ($googleConnection?->needsReauthorization() ? 'badge-amber' : 'badge-emerald') : 'badge-amber' }} py-1.5 px-3">
                 <i data-lucide="calendar-check" class="w-3.5 h-3.5"></i>
-                {{ $googleConnected ? 'Google Cal Synced' : 'Connect Google Cal' }}
+                {{ $googleConnected ? ($googleConnection?->needsReauthorization() ? 'Reconnect Google Meet' : 'Google Cal & Meet Synced') : 'Connect Google Account' }}
             </a>
 
             <a href="{{ route('meetings.create') }}" class="btn-primary text-xs py-2">
@@ -178,16 +178,24 @@
                     </div>
 
                     <div class="flex items-center justify-between pt-1">
-                        @if(auth()->user()->canJoinMeeting($m))
-                            @if($m->zoom_join_url)
-                                <a href="{{ route('meetings.join', $m->id) }}" target="_blank" rel="noopener" class="text-xs font-semibold text-[#365CF5] inline-flex items-center gap-1 hover:underline">
-                                    <i data-lucide="video" class="w-3.5 h-3.5"></i> Join Zoom
+                        @if($m->isPhysical())
+                            @if($m->effective_maps_url)
+                                <a href="{{ $m->effective_maps_url }}" target="_blank" rel="noopener" class="text-xs font-semibold text-amber-600 dark:text-amber-400 inline-flex items-center gap-1 hover:underline">
+                                    <i data-lucide="map-pin" class="w-3.5 h-3.5"></i> Open Google Maps
                                 </a>
                             @else
-                                <span class="text-[11px]" style="color: var(--text-muted);">Zoom link pending credentials</span>
+                                <span class="text-[11px]" style="color: var(--text-muted);">Physical Meeting</span>
+                            @endif
+                        @elseif(auth()->user()->canJoinMeeting($m))
+                            @if($m->effective_join_url)
+                                <a href="{{ route('meetings.join', $m->id) }}" target="_blank" rel="noopener" class="text-xs font-semibold text-[#365CF5] inline-flex items-center gap-1 hover:underline">
+                                    <i data-lucide="video" class="w-3.5 h-3.5"></i> {{ $m->isLegacyZoom() ? 'Join Zoom (Historical)' : 'Join Google Meet' }}
+                                </a>
+                            @else
+                                <span class="text-[11px]" style="color: var(--text-muted);">Google Meet link pending sync</span>
                             @endif
                         @else
-                            <span class="text-[11px]" style="color: var(--text-muted);">Schedule view · Closer &amp; Sales Head join</span>
+                            <span class="text-[11px]" style="color: var(--text-muted);">Schedule view · Organizer &amp; Sales Head join</span>
                         @endif
                         <a href="{{ route('meetings.show', $m->id) }}" class="text-xs font-semibold hover:text-[#365CF5]">Manage &rarr;</a>
                     </div>

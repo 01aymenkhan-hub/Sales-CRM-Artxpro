@@ -12,7 +12,6 @@ use App\Services\CloserAvailabilityService;
 use App\Services\GoogleCalendarService;
 use App\Services\NotificationService;
 use App\Services\SlackService;
-use App\Services\ZoomService;
 use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -24,7 +23,6 @@ class ReschedulingController extends Controller
 {
     public function __construct(
         protected CloserAvailabilityService $availabilityService,
-        protected ZoomService $zoomService,
         protected GoogleCalendarService $googleCalendarService,
         protected NotificationService $notificationService,
         protected SlackService $slackService
@@ -200,16 +198,16 @@ class ReschedulingController extends Controller
             $meeting->refresh();
             $reschedulingRequest->refresh();
 
-            if ($meeting->isOnline()) {
-                $this->zoomService->createMeeting($meeting);
-            }
+            // Sync updated slot to Google Calendar (preserves existing Google Meet link automatically!)
             $this->googleCalendarService->syncMeeting($meeting);
+            $meeting->refresh();
+
             $this->notificationService->scheduleMeetingReminders($meeting);
             $this->notificationService->notifyRescheduleDecision($reschedulingRequest, 'approved', $user);
-            $this->slackService->notifyMeetingScheduled($meeting);
+            $this->slackService->notifyMeetingRescheduled($meeting);
             SendMeetingInvitationEmailsJob::dispatch($meeting->id);
 
-            return redirect()->route('rescheduling.show', $reschedulingRequest->id)->with('success', 'Rescheduling request approved. Meeting updated and attendees notified.');
+            return redirect()->route('rescheduling.show', $reschedulingRequest->id)->with('success', 'Rescheduling request approved. Google Calendar & attendees updated.');
         } elseif ($action === 'decline') {
             $declined = DB::transaction(function () use ($reschedulingRequest, $user, $validated) {
                 $lockedReq = ReschedulingRequest::whereKey($reschedulingRequest->id)->lockForUpdate()->firstOrFail();
@@ -346,13 +344,13 @@ class ReschedulingController extends Controller
             $meeting->refresh();
             $reschedulingRequest->refresh();
 
-            if ($meeting->isOnline()) {
-                $this->zoomService->createMeeting($meeting);
-            }
+            // Sync accepted alternative slot to Google Calendar (preserves existing Google Meet link!)
             $this->googleCalendarService->syncMeeting($meeting);
+            $meeting->refresh();
+
             $this->notificationService->scheduleMeetingReminders($meeting);
             $this->notificationService->notifyRescheduleDecision($reschedulingRequest, 'alternative_accepted', $user);
-            $this->slackService->notifyMeetingScheduled($meeting);
+            $this->slackService->notifyMeetingRescheduled($meeting);
             SendMeetingInvitationEmailsJob::dispatch($meeting->id);
 
             return redirect()->route('meetings.show', $meeting->id)->with('success', 'Alternative time accepted. Meeting confirmed.');

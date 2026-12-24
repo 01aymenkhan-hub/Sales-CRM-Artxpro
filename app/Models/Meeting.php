@@ -16,15 +16,21 @@ class Meeting extends Model
     public const MODE_ONLINE = 'online';
     public const MODE_PHYSICAL = 'physical';
 
+    public const PROVIDER_GOOGLE_MEET = 'google_meet';
+    public const PROVIDER_ZOOM = 'zoom';
+    public const PROVIDER_PHYSICAL = 'physical';
+
     protected $fillable = [
         'lead_id',
         'booked_by_id',
         'sales_person_id',
         'closer_id',
         'sales_head_id',
+        'organizer_user_id',
         'assigned_to_sales_head',
         'title',
         'meeting_mode',
+        'meeting_provider',
         'location_address',
         'location_place_id',
         'location_lat',
@@ -42,16 +48,35 @@ class Meeting extends Model
         'call_recording_url',
         'call_transcript',
         'is_first_meeting',
+        // Preserved historical Zoom fields (read-only for legacy records; never deleted)
         'zoom_meeting_id',
         'zoom_join_url',
         'zoom_start_url',
         'zoom_status',
         'zoom_error',
+        // Google Meet & Calendar Conference fields
+        'google_meet_url',
+        'google_meet_code',
+        'google_meet_space_name',
+        'google_meet_conference_id',
+        'google_meet_request_id',
+        'google_meet_status',
+        'google_meet_error',
         'google_event_id_closer',
         'google_event_id_saleshead',
         'google_event_id_booker',
         'google_sync_status',
         'google_sync_error',
+        'google_calendar_html_link',
+        // Verified session timing & future-ready recording/transcript metadata
+        'actual_started_at',
+        'actual_ended_at',
+        'actual_duration_minutes',
+        'recording_consent_required',
+        'recording_status',
+        'transcript_status',
+        'meet_metadata_synced_at',
+        'meet_metadata_note',
         'client_email_sent_at',
         'cancellation_reason',
         'cancelled_by',
@@ -65,9 +90,14 @@ class Meeting extends Model
         'scheduled_start_utc' => 'datetime',
         'scheduled_end_utc' => 'datetime',
         'client_email_sent_at' => 'datetime',
+        'actual_started_at' => 'datetime',
+        'actual_ended_at' => 'datetime',
+        'meet_metadata_synced_at' => 'datetime',
         'is_first_meeting' => 'boolean',
         'assigned_to_sales_head' => 'boolean',
+        'recording_consent_required' => 'boolean',
         'duration_minutes' => 'integer',
+        'actual_duration_minutes' => 'integer',
         'location_lat' => 'float',
         'location_lng' => 'float',
     ];
@@ -82,6 +112,15 @@ class Meeting extends Model
             }
             if (empty($meeting->meeting_mode)) {
                 $meeting->meeting_mode = self::MODE_ONLINE;
+            }
+            if (empty($meeting->meeting_provider)) {
+                if ($meeting->meeting_mode === self::MODE_PHYSICAL) {
+                    $meeting->meeting_provider = self::PROVIDER_PHYSICAL;
+                } elseif (!empty($meeting->zoom_join_url) && empty($meeting->google_meet_url)) {
+                    $meeting->meeting_provider = self::PROVIDER_ZOOM;
+                } else {
+                    $meeting->meeting_provider = self::PROVIDER_GOOGLE_MEET;
+                }
             }
         });
     }
@@ -102,6 +141,44 @@ class Meeting extends Model
     public function isPhysical(): bool
     {
         return $this->meeting_mode === self::MODE_PHYSICAL;
+    }
+
+    public function isLegacyZoom(): bool
+    {
+        return $this->isOnline()
+            && empty($this->google_meet_url)
+            && ($this->meeting_provider === self::PROVIDER_ZOOM || !empty($this->zoom_join_url));
+    }
+
+    public function isGoogleMeet(): bool
+    {
+        return $this->isOnline() && !$this->isLegacyZoom();
+    }
+
+    public function getEffectiveJoinUrlAttribute(): ?string
+    {
+        if (!$this->isOnline()) {
+            return null;
+        }
+
+        if (!empty($this->google_meet_url)) {
+            return $this->google_meet_url;
+        }
+
+        if (!empty($this->zoom_join_url)) {
+            return $this->zoom_join_url;
+        }
+
+        return null;
+    }
+
+    public function getOnlineProviderLabelAttribute(): string
+    {
+        if ($this->isPhysical()) {
+            return 'Physical (In-Person)';
+        }
+
+        return $this->isLegacyZoom() ? 'Zoom (Historical)' : 'Google Meet';
     }
 
     public function getEffectiveMapsUrlAttribute(): ?string
@@ -139,7 +216,20 @@ class Meeting extends Model
             return null;
         }
 
-        return $this->zoom_join_url ?: null;
+        return $this->effective_join_url;
+    }
+
+    public static function extractMeetCodeFromUrl(?string $url): ?string
+    {
+        if (empty($url)) {
+            return null;
+        }
+
+        if (preg_match('#meet\.google\.com/([a-z]{3}-[a-z]{4}-[a-z]{3})#i', $url, $matches)) {
+            return strtolower($matches[1]);
+        }
+
+        return null;
     }
 
     public function lead(): BelongsTo
@@ -168,6 +258,11 @@ class Meeting extends Model
         return $this->belongsTo(User::class, 'sales_head_id');
     }
 
+    public function organizer(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'organizer_user_id');
+    }
+
     public function cancelledByUser(): BelongsTo
     {
         return $this->belongsTo(User::class, 'cancelled_by');
@@ -176,6 +271,16 @@ class Meeting extends Model
     public function invitees(): HasMany
     {
         return $this->hasMany(MeetingInvitee::class)->orderBy('id');
+    }
+
+    public function participants(): HasMany
+    {
+        return $this->hasMany(MeetingParticipant::class)->orderBy('joined_at');
+    }
+
+    public function artifacts(): HasMany
+    {
+        return $this->hasMany(MeetingArtifact::class)->orderByDesc('created_at');
     }
 
     public function attendance(): HasOne

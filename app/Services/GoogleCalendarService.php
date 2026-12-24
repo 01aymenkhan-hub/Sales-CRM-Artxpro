@@ -13,12 +13,40 @@ use Illuminate\Support\Facades\Log;
 
 class GoogleCalendarService
 {
-    public const OAUTH_SCOPES = 'openid email profile https://www.googleapis.com/auth/calendar.events';
+    public const REQUIRED_SCOPES = [
+        'openid',
+        'email',
+        'profile',
+        UserCalendarConnection::SCOPE_CALENDAR_EVENTS,
+        UserCalendarConnection::SCOPE_MEET_SPACE_CREATED,
+        UserCalendarConnection::SCOPE_MEET_SPACE_READONLY,
+    ];
+
+    public const OAUTH_SCOPES = 'openid email profile https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/meetings.space.created https://www.googleapis.com/auth/meetings.space.readonly';
 
     public function isConfigured(): bool
     {
         return !empty(trim((string) config('services.google.client_id')))
             && !empty(trim((string) config('services.google.client_secret')));
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    public function getRequestedScopes(): array
+    {
+        $scopes = self::REQUIRED_SCOPES;
+
+        // Modular future-ready Workspace Drive scopes are ONLY included when explicitly activated
+        if (config('services.google.workspace_artifacts_enabled')) {
+            foreach ((array) config('services.google.future_workspace_drive_scopes', []) as $extra) {
+                if (is_string($extra) && trim($extra) !== '') {
+                    $scopes[] = trim($extra);
+                }
+            }
+        }
+
+        return array_values(array_unique($scopes));
     }
 
     public function resolveRedirectUri(?Request $request = null): string
@@ -50,7 +78,7 @@ class GoogleCalendarService
         return $configured !== '' ? $configured : route('integrations.google.callback');
     }
 
-    public function getAuthUrl(?string $state = null, ?string $redirectUri = null): string
+    public function getAuthUrl(?string $state = null, ?string $redirectUri = null, ?string $loginHint = null): string
     {
         $clientId = trim((string) config('services.google.client_id'));
         $resolvedRedirect = $redirectUri ?: $this->resolveRedirectUri();
@@ -59,7 +87,7 @@ class GoogleCalendarService
             'client_id' => $clientId,
             'redirect_uri' => $resolvedRedirect,
             'response_type' => 'code',
-            'scope' => self::OAUTH_SCOPES,
+            'scope' => implode(' ', $this->getRequestedScopes()),
             'access_type' => 'offline',
             'prompt' => 'consent',
             'include_granted_scopes' => 'true',
@@ -67,6 +95,9 @@ class GoogleCalendarService
 
         if (!empty($state)) {
             $params['state'] = $state;
+        }
+        if (!empty($loginHint)) {
+            $params['login_hint'] = trim($loginHint);
         }
 
         return 'https://accounts.google.com/o/oauth2/v2/auth?' . http_build_query($params);
@@ -88,15 +119,16 @@ class GoogleCalendarService
             ]);
 
             if (!$response->successful() || empty($response->json('access_token'))) {
-                $err = $response->json('error_description') ?? $response->json('error') ?? $response->body();
-                Log::error('Google OAuth token exchange failed', $response->json() ?? []);
+                $errCode = (string) ($response->json('error') ?? ('http_' . $response->status()));
+                $err = (string) ($response->json('error_description') ?? $response->json('error') ?? 'Token exchange failed');
+                Log::error('Google OAuth token exchange failed', ['user_id' => $user->id, 'error' => $errCode]);
                 IntegrationLog::create([
                     'service' => 'google_calendar',
                     'event_name' => 'oauth_token_exchange',
                     'status' => 'failure',
                     'payload' => ['user_id' => $user->id],
-                    'response' => $response->json(),
-                    'error_message' => (string) $err,
+                    'response' => ['error' => $errCode],
+                    'error_message' => $err,
                 ]);
                 return false;
             }
@@ -112,8 +144,27 @@ class GoogleCalendarService
                 ? (string) $data['refresh_token']
                 : $existing?->refresh_token;
 
+            // Resolve actually granted scopes from Google token response (or tokeninfo fallback)
+            $grantedScopesRaw = trim((string) ($data['scope'] ?? ''));
+            if ($grantedScopesRaw === '') {
+                $infoRes = Http::timeout(10)->get('https://oauth2.googleapis.com/tokeninfo', [
+                    'access_token' => $accessToken,
+                ]);
+                if ($infoRes->successful()) {
+                    $grantedScopesRaw = trim((string) $infoRes->json('scope', ''));
+                }
+            }
+
+            $scopeList = array_values(array_unique(array_filter(preg_split('/[\s,]+/', $grantedScopesRaw) ?: [])));
+            $calendarAuthorized = in_array(UserCalendarConnection::SCOPE_CALENDAR_EVENTS, $scopeList, true);
+            $meetCreatedAuthorized = in_array(UserCalendarConnection::SCOPE_MEET_SPACE_CREATED, $scopeList, true);
+            $meetReadAuthorized = in_array(UserCalendarConnection::SCOPE_MEET_SPACE_READONLY, $scopeList, true);
+            $meetAuthorized = $meetCreatedAuthorized && $meetReadAuthorized;
+            $reauthRequired = !$calendarAuthorized || !$meetAuthorized || empty($refreshToken);
+
             $profileResponse = Http::timeout(15)->withToken($accessToken)->get('https://www.googleapis.com/oauth2/v2/userinfo');
-            $googleEmail = ($profileResponse->successful() ? ($profileResponse->json('email') ?? null) : null) ?: $user->email;
+            $googleEmail = ($profileResponse->successful() ? ($profileResponse->json('email') ?? null) : null)
+                ?: ($existing?->google_email ?: $user->email);
 
             UserCalendarConnection::updateOrCreate(
                 ['user_id' => $user->id, 'provider' => 'google'],
@@ -123,9 +174,17 @@ class GoogleCalendarService
                     'refresh_token' => $refreshToken,
                     'token_expires_at' => now()->addSeconds($expiresIn),
                     'calendar_id' => $existing?->calendar_id ?: 'primary',
-                    'sync_status' => 'connected',
+                    'granted_scopes' => implode(' ', $scopeList),
+                    'calendar_authorized' => $calendarAuthorized,
+                    'meet_authorized' => $meetAuthorized,
+                    'reauthorization_required' => $reauthRequired,
+                    'sync_status' => $calendarAuthorized ? 'connected' : 'error',
                     'last_synced_at' => now(),
-                    'last_error' => null,
+                    'last_tested_at' => now(),
+                    'last_error' => $calendarAuthorized
+                        ? ($meetAuthorized ? null : 'Google Calendar connected, but Google Meet scopes were not fully granted. Reconnect to grant Meet permissions.')
+                        : 'Google Calendar permission was not granted during authorization.',
+                    'last_sync_error_code' => $calendarAuthorized ? ($meetAuthorized ? null : 'missing_meet_scopes') : 'missing_calendar_scope',
                 ]
             );
 
@@ -133,12 +192,17 @@ class GoogleCalendarService
                 'service' => 'google_calendar',
                 'event_name' => 'oauth_connected',
                 'status' => 'success',
-                'payload' => ['user_id' => $user->id, 'google_email' => $googleEmail],
+                'payload' => [
+                    'user_id' => $user->id,
+                    'google_email' => $googleEmail,
+                    'calendar_authorized' => $calendarAuthorized,
+                    'meet_authorized' => $meetAuthorized,
+                ],
             ]);
 
             return true;
         } catch (Exception $e) {
-            Log::error('Google Calendar OAuth Exception: ' . $e->getMessage());
+            Log::error('Google OAuth Exception: ' . $e->getMessage());
             IntegrationLog::create([
                 'service' => 'google_calendar',
                 'event_name' => 'oauth_connected',
@@ -150,12 +214,24 @@ class GoogleCalendarService
         }
     }
 
+    public function getValidAccessToken(UserCalendarConnection $conn): ?string
+    {
+        $token = $conn->access_token;
+        if (empty($token) || $conn->isExpired()) {
+            return $this->refreshAccessToken($conn);
+        }
+
+        return $token;
+    }
+
     public function refreshAccessToken(UserCalendarConnection $conn): ?string
     {
         if (empty($conn->refresh_token)) {
             $conn->update([
                 'sync_status' => 'error',
-                'last_error' => 'No refresh token stored. Please reconnect Google Calendar.',
+                'reauthorization_required' => true,
+                'last_sync_error_code' => 'missing_refresh_token',
+                'last_error' => 'No refresh token stored. Please reconnect your Google account.',
             ]);
             return null;
         }
@@ -175,31 +251,49 @@ class GoogleCalendarService
                     'token_expires_at' => now()->addSeconds((int) ($data['expires_in'] ?? 3600)),
                     'sync_status' => 'connected',
                     'last_error' => null,
+                    'last_sync_error_code' => null,
                 ];
                 if (!empty($data['refresh_token'])) {
                     $update['refresh_token'] = (string) $data['refresh_token'];
+                }
+                if (!empty($data['scope'])) {
+                    $scopes = array_values(array_unique(array_filter(preg_split('/[\s,]+/', (string) $data['scope']) ?: [])));
+                    $update['granted_scopes'] = implode(' ', $scopes);
+                    $update['calendar_authorized'] = in_array(UserCalendarConnection::SCOPE_CALENDAR_EVENTS, $scopes, true);
+                    $update['meet_authorized'] = in_array(UserCalendarConnection::SCOPE_MEET_SPACE_CREATED, $scopes, true)
+                        && in_array(UserCalendarConnection::SCOPE_MEET_SPACE_READONLY, $scopes, true);
+                    $update['reauthorization_required'] = !$update['calendar_authorized'] || !$update['meet_authorized'];
                 }
 
                 $conn->update($update);
                 return (string) $data['access_token'];
             }
 
-            $err = $response->json('error_description') ?? $response->json('error') ?? $response->body();
+            $errCode = (string) ($response->json('error') ?? ('http_' . $response->status()));
+            $err = (string) ($response->json('error_description') ?? $response->json('error') ?? 'Token refresh failed');
+            $isRevoked = in_array($errCode, ['invalid_grant', 'unauthorized_client'], true);
+
             $conn->update([
                 'sync_status' => 'error',
-                'last_error' => 'Token refresh failed (' . $response->status() . '): ' . $err,
+                'reauthorization_required' => $isRevoked ? true : $conn->reauthorization_required,
+                'last_sync_error_code' => $errCode,
+                'last_error' => $isRevoked
+                    ? 'Google authorization expired or was revoked. Click Reconnect Account to authorize again.'
+                    : ('Token refresh failed (' . $response->status() . '): ' . $err),
             ]);
+
             IntegrationLog::create([
                 'service' => 'google_calendar',
                 'event_name' => 'token_refresh',
                 'status' => 'failure',
                 'payload' => ['user_id' => $conn->user_id],
-                'response' => $response->json(),
-                'error_message' => (string) $err,
+                'response' => ['error' => $errCode, 'http_status' => $response->status()],
+                'error_message' => $err,
             ]);
         } catch (Exception $e) {
             $conn->update([
                 'sync_status' => 'error',
+                'last_sync_error_code' => 'network_error',
                 'last_error' => $e->getMessage(),
             ]);
             IntegrationLog::create([
@@ -215,80 +309,489 @@ class GoogleCalendarService
     }
 
     /**
-     * Synchronize a meeting (Online OR Physical) with Google Calendar for BOTH Sales Person and Sales Head.
+     * Securely revoke Google OAuth token upstream (best-effort) and remove local encrypted credentials.
+     */
+    public function revokeAndDisconnect(UserCalendarConnection $conn): bool
+    {
+        $tokenToRevoke = $conn->refresh_token ?: $conn->access_token;
+        $revoked = false;
+
+        if (!empty($tokenToRevoke)) {
+            try {
+                $res = Http::timeout(10)->asForm()->post('https://oauth2.googleapis.com/revoke', [
+                    'token' => $tokenToRevoke,
+                ]);
+                $revoked = $res->successful();
+            } catch (Exception $e) {
+                Log::warning('Google OAuth token revocation request failed (local connection still removed)', [
+                    'user_id' => $conn->user_id,
+                    'error' => $e->getMessage(),
+                ]);
+            }
+        }
+
+        IntegrationLog::create([
+            'service' => 'google_calendar',
+            'event_name' => 'oauth_disconnected',
+            'status' => 'success',
+            'payload' => ['user_id' => $conn->user_id, 'revoked_upstream' => $revoked],
+        ]);
+
+        $conn->delete();
+
+        return true;
+    }
+
+    /**
+     * Verify live Google Calendar API access & check granted Google Meet scopes without exposing secrets.
+     *
+     * @return array{ok: bool, message: string, calendar_ok: bool, meet_authorized: bool, reauth_required: bool}
+     */
+    public function testConnection(UserCalendarConnection $conn): array
+    {
+        $token = $this->getValidAccessToken($conn);
+        if (!$token) {
+            $conn->update(['last_tested_at' => now()]);
+            return [
+                'ok' => false,
+                'message' => $conn->last_error ?: 'Unable to obtain a valid Google access token. Please reconnect your Google account.',
+                'calendar_ok' => false,
+                'meet_authorized' => $conn->hasMeetScopes(),
+                'reauth_required' => true,
+            ];
+        }
+
+        try {
+            $calendarId = urlencode($conn->calendar_id ?: 'primary');
+            $res = Http::timeout(15)
+                ->withToken($token)
+                ->get("https://www.googleapis.com/calendar/v3/calendars/{$calendarId}");
+
+            if ($res->status() === 401) {
+                $newToken = $this->refreshAccessToken($conn);
+                if ($newToken) {
+                    $token = $newToken;
+                    $res = Http::timeout(15)
+                        ->withToken($token)
+                        ->get("https://www.googleapis.com/calendar/v3/calendars/{$calendarId}");
+                }
+            }
+
+            if (!$res->successful()) {
+                $errCode = $res->status() === 429 ? 'rate_limited' : ('http_' . $res->status());
+                $errMsg = (string) ($res->json('error.message') ?? ('Calendar API check failed (HTTP ' . $res->status() . ')'));
+                $needsReauth = in_array($res->status(), [401, 403], true);
+
+                $conn->update([
+                    'sync_status' => 'error',
+                    'reauthorization_required' => $needsReauth ? true : $conn->reauthorization_required,
+                    'last_tested_at' => now(),
+                    'last_sync_error_code' => $errCode,
+                    'last_error' => $errMsg,
+                ]);
+
+                IntegrationLog::create([
+                    'service' => 'google_calendar',
+                    'event_name' => 'connection_test',
+                    'status' => 'failure',
+                    'payload' => ['user_id' => $conn->user_id],
+                    'response' => ['http_status' => $res->status()],
+                    'error_message' => $errMsg,
+                ]);
+
+                return [
+                    'ok' => false,
+                    'message' => 'Google connection test failed: ' . $errMsg,
+                    'calendar_ok' => false,
+                    'meet_authorized' => $conn->hasMeetScopes(),
+                    'reauth_required' => $needsReauth,
+                ];
+            }
+
+            // Refresh actual granted scopes via tokeninfo if available
+            $meetAuthorized = $conn->hasMeetScopes();
+            $calendarAuthorized = true;
+            $reauthRequired = $conn->needsReauthorization();
+
+            $infoRes = Http::timeout(10)->get('https://oauth2.googleapis.com/tokeninfo', ['access_token' => $token]);
+            if ($infoRes->successful() && $infoRes->json('scope')) {
+                $scopes = array_values(array_unique(array_filter(preg_split('/[\s,]+/', (string) $infoRes->json('scope')) ?: [])));
+                $calendarAuthorized = in_array(UserCalendarConnection::SCOPE_CALENDAR_EVENTS, $scopes, true);
+                $meetAuthorized = in_array(UserCalendarConnection::SCOPE_MEET_SPACE_CREATED, $scopes, true)
+                    && in_array(UserCalendarConnection::SCOPE_MEET_SPACE_READONLY, $scopes, true);
+                $reauthRequired = !$calendarAuthorized || !$meetAuthorized || empty($conn->refresh_token);
+
+                $conn->granted_scopes = implode(' ', $scopes);
+            }
+
+            $conn->fill([
+                'calendar_authorized' => $calendarAuthorized,
+                'meet_authorized' => $meetAuthorized,
+                'reauthorization_required' => $reauthRequired,
+                'sync_status' => 'connected',
+                'last_tested_at' => now(),
+                'last_synced_at' => now(),
+                'last_error' => $reauthRequired
+                    ? 'Google Calendar is reachable, but Google Meet scopes need reauthorization. Click Reconnect Account.'
+                    : null,
+                'last_sync_error_code' => $reauthRequired ? 'missing_meet_scopes' : null,
+            ])->save();
+
+            IntegrationLog::create([
+                'service' => 'google_calendar',
+                'event_name' => 'connection_test',
+                'status' => 'success',
+                'payload' => [
+                    'user_id' => $conn->user_id,
+                    'calendar_authorized' => $calendarAuthorized,
+                    'meet_authorized' => $meetAuthorized,
+                ],
+            ]);
+
+            $email = $conn->google_email ?: 'Google Account';
+            $msg = $reauthRequired
+                ? "Google Calendar verified ({$email}), but Google Meet permissions require reauthorization. Click Reconnect Account."
+                : "Google Calendar & Google Meet connection verified successfully ({$email}).";
+
+            return [
+                'ok' => true,
+                'message' => $msg,
+                'calendar_ok' => true,
+                'meet_authorized' => $meetAuthorized,
+                'reauth_required' => $reauthRequired,
+            ];
+        } catch (Exception $e) {
+            $conn->update([
+                'sync_status' => 'error',
+                'last_tested_at' => now(),
+                'last_sync_error_code' => 'network_error',
+                'last_error' => $e->getMessage(),
+            ]);
+
+            return [
+                'ok' => false,
+                'message' => 'Google connection test error: ' . $e->getMessage(),
+                'calendar_ok' => false,
+                'meet_authorized' => $conn->hasMeetScopes(),
+                'reauth_required' => $conn->needsReauthorization(),
+            ];
+        }
+    }
+
+    /**
+     * Resolve the single primary meeting organizer + their active Google Calendar connection.
+     * Ensures ONE authoritative Calendar event + ONE unique Google Meet link is created,
+     * with all other participants (Sales Head, Sales Person, Client, Invitees) added as attendees.
+     *
+     * @return array{user: ?User, connection: ?UserCalendarConnection, slot: string}
+     */
+    public function resolveOrganizerConnection(Meeting $meeting): array
+    {
+        $meeting->loadMissing(['organizer.calendarConnection', 'salesPerson.calendarConnection', 'closer.calendarConnection', 'salesHead.calendarConnection', 'bookedBy.calendarConnection']);
+
+        // 1. Respect existing organizer on updates/reschedules so we PATCH the exact same event & preserve Meet link
+        if ($meeting->organizer && $meeting->organizer->calendarConnection?->isUsableForOnlineMeetings()) {
+            $slot = ($meeting->salesHead && $meeting->organizer->id === $meeting->salesHead->id) ? 'saleshead' : 'closer';
+            return [
+                'user' => $meeting->organizer,
+                'connection' => $meeting->organizer->calendarConnection,
+                'slot' => $slot,
+            ];
+        }
+
+        // 2. Assigned Sales Person (standard organizer)
+        $salesPerson = $meeting->salesPerson ?? $meeting->closer;
+        if ($salesPerson && $salesPerson->calendarConnection?->isUsableForOnlineMeetings()) {
+            return [
+                'user' => $salesPerson,
+                'connection' => $salesPerson->calendarConnection,
+                'slot' => 'closer',
+            ];
+        }
+
+        // 3. Mandatory Sales Head fallback
+        if ($meeting->salesHead && $meeting->salesHead->calendarConnection?->isUsableForOnlineMeetings()) {
+            return [
+                'user' => $meeting->salesHead,
+                'connection' => $meeting->salesHead->calendarConnection,
+                'slot' => 'saleshead',
+            ];
+        }
+
+        // 4. Booking user fallback
+        if ($meeting->bookedBy && $meeting->bookedBy->calendarConnection?->isUsableForOnlineMeetings()) {
+            return [
+                'user' => $meeting->bookedBy,
+                'connection' => $meeting->bookedBy->calendarConnection,
+                'slot' => 'booker',
+            ];
+        }
+
+        return [
+            'user' => $salesPerson ?? $meeting->salesHead ?? $meeting->bookedBy,
+            'connection' => null,
+            'slot' => 'closer',
+        ];
+    }
+
+    /**
+     * Validate whether the organizer(s) for a proposed online meeting have a usable Google connection.
+     *
+     * @return array{ok: bool, organizer: ?User, connection: ?UserCalendarConnection, message: ?string}
+     */
+    public function validateOrganizerForOnlineBooking(?User $salesPerson, ?User $salesHead): array
+    {
+        $salesPerson?->loadMissing('calendarConnection');
+        $salesHead?->loadMissing('calendarConnection');
+
+        if ($salesPerson && $salesPerson->calendarConnection?->isUsableForOnlineMeetings()) {
+            return ['ok' => true, 'organizer' => $salesPerson, 'connection' => $salesPerson->calendarConnection, 'message' => null];
+        }
+
+        if ($salesHead && $salesHead->calendarConnection?->isUsableForOnlineMeetings()) {
+            return ['ok' => true, 'organizer' => $salesHead, 'connection' => $salesHead->calendarConnection, 'message' => null];
+        }
+
+        $targetName = $salesPerson?->clean_name ?: ($salesHead?->clean_name ?: 'the meeting organizer');
+        return [
+            'ok' => false,
+            'organizer' => $salesPerson ?? $salesHead,
+            'connection' => null,
+            'message' => "Google Account required for online Google Meet meetings: {$targetName} (or Sales Head) must connect their Google Account in Integrations first.",
+        ];
+    }
+
+    /**
+     * Synchronize a meeting (Online Google Meet OR Physical) with Google Calendar.
+     * - For Online Google Meet meetings, automatically provisions a unique Google Meet link via
+     *   conferenceData.createRequest (conferenceDataVersion=1) and preserves it on reschedules.
+     * - Sends Google Calendar invitations to all attendees (sendUpdates=all).
+     * - Prevents duplicate events & duplicate Meet links via deterministic requestId and event PATCHing.
      */
     public function syncMeeting(Meeting $meeting): bool
     {
-        $meeting->loadMissing(['salesPerson', 'closer', 'salesHead', 'lead', 'invitees']);
+        $meeting->loadMissing(['lead', 'invitees', 'salesPerson', 'closer', 'salesHead', 'organizer', 'bookedBy']);
 
-        $salesPerson = $meeting->salesPerson ?? $meeting->closer;
-        $salesHead = $meeting->salesHead;
+        $resolved = $this->resolveOrganizerConnection($meeting);
+        $organizer = $resolved['user'];
+        $conn = $resolved['connection'];
+        $slot = $resolved['slot'];
 
-        $spConn = $salesPerson?->calendarConnection;
-        $headConn = $salesHead?->calendarConnection;
-
-        $syncedAny = false;
-        $errors = [];
-
-        // 1. Sync Sales Person Calendar Event (when distinct from Sales Head)
-        if ($salesPerson && $spConn && $spConn->sync_status === 'connected' && (!$salesHead || $salesPerson->id !== $salesHead->id)) {
-            $eventId = $this->createOrUpdateEvent($spConn, $meeting, $meeting->google_event_id_closer);
-            if ($eventId) {
-                $meeting->google_event_id_closer = $eventId;
-                $syncedAny = true;
-            } else {
-                $errors[] = 'Failed to sync Sales Person calendar.';
+        if (!$conn) {
+            $errMsg = 'No connected Google Account available for the meeting organizer or Sales Head.';
+            $updates = [
+                'google_sync_status' => 'failed',
+                'google_sync_error' => $errMsg,
+            ];
+            if ($meeting->isGoogleMeet() && empty($meeting->google_meet_url)) {
+                $updates['google_meet_status'] = 'failed';
+                $updates['google_meet_error'] = $errMsg;
             }
+            $meeting->update($updates);
+
+            IntegrationLog::create([
+                'service' => 'google_calendar',
+                'event_name' => 'meeting_sync',
+                'status' => 'failure',
+                'payload' => ['meeting_id' => $meeting->id, 'meeting_mode' => $meeting->meeting_mode],
+                'error_message' => $errMsg,
+            ]);
+
+            return false;
         }
 
-        // 2. Sync Sales Head Calendar Event (mandatory attendee in all Day-Shift meetings)
-        if ($salesHead && $headConn && $headConn->sync_status === 'connected') {
-            $eventId = $this->createOrUpdateEvent($headConn, $meeting, $meeting->google_event_id_saleshead);
-            if ($eventId) {
-                $meeting->google_event_id_saleshead = $eventId;
-                $syncedAny = true;
-            } else {
-                $errors[] = 'Failed to sync Sales Head calendar.';
-            }
+        // Persist organizer_user_id and deterministic requestId BEFORE calling Google API (prevents duplicate Meet links)
+        $needsSave = false;
+        if (!$meeting->organizer_user_id && $organizer) {
+            $meeting->organizer_user_id = $organizer->id;
+            $needsSave = true;
+        }
+        if ($meeting->isGoogleMeet() && empty($meeting->google_meet_request_id)) {
+            $meeting->google_meet_request_id = 'artxpro-meeting-' . $meeting->id;
+            $needsSave = true;
+        }
+        if ($needsSave) {
+            $meeting->save();
         }
 
-        if (!empty($errors)) {
+        $existingEventId = match ($slot) {
+            'saleshead' => $meeting->google_event_id_saleshead ?: $meeting->google_event_id_closer,
+            'booker' => $meeting->google_event_id_booker ?: $meeting->google_event_id_closer,
+            default => $meeting->google_event_id_closer ?: $meeting->google_event_id_saleshead,
+        };
+
+        $result = $this->createOrUpdateEvent($conn, $meeting, $existingEventId);
+
+        if (!$result['ok']) {
             $meeting->google_sync_status = 'failed';
-            $meeting->google_sync_error = implode(' ', $errors);
-        } elseif ($syncedAny) {
-            $meeting->google_sync_status = 'synced';
-            $meeting->google_sync_error = null;
+            $meeting->google_sync_error = $result['error'] ?? 'Google Calendar event sync failed.';
+            if ($meeting->isGoogleMeet() && empty($meeting->google_meet_url)) {
+                $meeting->google_meet_status = 'failed';
+                $meeting->google_meet_error = $meeting->google_sync_error;
+            }
+            $meeting->save();
+
+            IntegrationLog::create([
+                'service' => 'google_calendar',
+                'event_name' => 'meeting_sync',
+                'status' => 'failure',
+                'payload' => [
+                    'meeting_id' => $meeting->id,
+                    'organizer_id' => $organizer?->id,
+                    'meeting_mode' => $meeting->meeting_mode,
+                ],
+                'error_message' => $meeting->google_sync_error,
+            ]);
+
+            return false;
+        }
+
+        // Store primary Calendar Event ID
+        if ($slot === 'saleshead') {
+            $meeting->google_event_id_saleshead = $result['event_id'];
+        } elseif ($slot === 'booker') {
+            $meeting->google_event_id_booker = $result['event_id'];
+        } else {
+            $meeting->google_event_id_closer = $result['event_id'];
+        }
+
+        $meeting->google_sync_status = 'synced';
+        $meeting->google_sync_error = null;
+        if (!empty($result['html_link'])) {
+            $meeting->google_calendar_html_link = $result['html_link'];
+        }
+
+        // Store Google Meet conference data when provisioned
+        if ($meeting->isGoogleMeet()) {
+            if (!empty($result['meet_url'])) {
+                $meeting->meeting_provider = Meeting::PROVIDER_GOOGLE_MEET;
+                $meeting->google_meet_url = $result['meet_url'];
+                $meeting->google_meet_code = $result['meet_code'] ?: Meeting::extractMeetCodeFromUrl($result['meet_url']);
+                $meeting->google_meet_conference_id = $result['conference_id'] ?: $meeting->google_meet_conference_id;
+                $meeting->google_meet_status = 'created';
+                $meeting->google_meet_error = null;
+            } elseif (($result['conference_status'] ?? null) === 'pending') {
+                $meeting->google_meet_status = 'creating';
+                $meeting->google_meet_error = 'Google Meet conference creation is still pending asynchronously. Click Retry Sync in a moment.';
+            } elseif (empty($meeting->google_meet_url)) {
+                $meeting->google_meet_status = 'failed';
+                $meeting->google_meet_error = $result['conference_error'] ?: 'Google Calendar event was created, but Google did not return a Meet link.';
+            }
         }
 
         $meeting->save();
 
         IntegrationLog::create([
             'service' => 'google_calendar',
-            'event_name' => 'meeting_sync',
-            'status' => empty($errors) ? 'success' : 'failure',
-            'payload' => ['meeting_id' => $meeting->id, 'meeting_mode' => $meeting->meeting_mode, 'synced_any' => $syncedAny],
-            'error_message' => empty($errors) ? null : implode(' ', $errors),
+            'event_name' => $meeting->isGoogleMeet() ? 'calendar_and_meet_sync' : 'meeting_sync',
+            'status' => 'success',
+            'payload' => [
+                'meeting_id' => $meeting->id,
+                'organizer_id' => $organizer?->id,
+                'meeting_mode' => $meeting->meeting_mode,
+                'event_id' => $result['event_id'],
+                'meet_status' => $meeting->google_meet_status,
+                'has_meet_url' => !empty($meeting->google_meet_url),
+            ],
         ]);
 
-        return empty($errors);
+        return true;
     }
 
+    /**
+     * Cancel / remove the Google Calendar event when a meeting is cancelled in CRM.
+     */
+    public function cancelMeetingEvent(Meeting $meeting): bool
+    {
+        $meeting->loadMissing(['organizer.calendarConnection', 'salesPerson.calendarConnection', 'salesHead.calendarConnection', 'bookedBy.calendarConnection']);
+
+        $candidates = [
+            ['conn' => $meeting->organizer?->calendarConnection, 'event_id' => $meeting->google_event_id_closer ?: ($meeting->google_event_id_saleshead ?: $meeting->google_event_id_booker)],
+            ['conn' => $meeting->salesPerson?->calendarConnection, 'event_id' => $meeting->google_event_id_closer],
+            ['conn' => $meeting->salesHead?->calendarConnection, 'event_id' => $meeting->google_event_id_saleshead],
+            ['conn' => $meeting->bookedBy?->calendarConnection, 'event_id' => $meeting->google_event_id_booker],
+        ];
+
+        $deletedKeys = [];
+        $ok = true;
+
+        foreach ($candidates as $item) {
+            $conn = $item['conn'];
+            $eventId = $item['event_id'];
+            if (!$conn || !$eventId || !$conn->isUsableForOnlineMeetings()) {
+                continue;
+            }
+            $dedupeKey = $conn->id . ':' . $eventId;
+            if (isset($deletedKeys[$dedupeKey])) {
+                continue;
+            }
+            $deletedKeys[$dedupeKey] = true;
+
+            $token = $this->getValidAccessToken($conn);
+            if (!$token) {
+                $ok = false;
+                continue;
+            }
+
+            $calendarId = urlencode($conn->calendar_id ?: 'primary');
+            $url = "https://www.googleapis.com/calendar/v3/calendars/{$calendarId}/events/" . urlencode($eventId) . '?sendUpdates=all';
+
+            try {
+                $res = Http::timeout(15)->withToken($token)->delete($url);
+                if ($res->status() === 401) {
+                    $newToken = $this->refreshAccessToken($conn);
+                    if ($newToken) {
+                        $res = Http::timeout(15)->withToken($newToken)->delete($url);
+                    }
+                }
+                // 204 No Content or 410 Gone (already deleted) are both clean success states
+                if (!$res->successful() && $res->status() !== 410 && $res->status() !== 404) {
+                    $ok = false;
+                    Log::warning('Google Calendar event cancellation failed', [
+                        'meeting_id' => $meeting->id,
+                        'http_status' => $res->status(),
+                    ]);
+                } else {
+                    $conn->update(['last_synced_at' => now()]);
+                }
+            } catch (Exception $e) {
+                $ok = false;
+                Log::warning('Google Calendar event cancellation exception: ' . $e->getMessage());
+            }
+        }
+
+        if (!empty($deletedKeys)) {
+            IntegrationLog::create([
+                'service' => 'google_calendar',
+                'event_name' => 'meeting_cancelled',
+                'status' => $ok ? 'success' : 'failure',
+                'payload' => ['meeting_id' => $meeting->id],
+            ]);
+        }
+
+        return $ok;
+    }
+
+    /**
+     * Create or update a Google Calendar event (with conferenceDataVersion=1 for Google Meet).
+     * Handles async conferenceData pending status cleanly without creating duplicate events.
+     *
+     * @return array{ok: bool, event_id: ?string, html_link: ?string, meet_url: ?string, meet_code: ?string, conference_id: ?string, conference_status: ?string, conference_error: ?string, error: ?string}
+     */
     protected function createOrUpdateEvent(
         UserCalendarConnection $conn,
         Meeting $meeting,
         ?string $existingEventId = null
-    ): ?string {
-        $token = $conn->access_token;
-        if (empty($token) || $conn->isExpired()) {
-            $token = $this->refreshAccessToken($conn);
-        }
-
+    ): array {
+        $token = $this->getValidAccessToken($conn);
         if (!$token) {
-            return null;
+            return $this->eventFailure($conn->last_error ?: 'Unable to refresh Google OAuth token.');
         }
 
         $salesPerson = $meeting->salesPerson ?? $meeting->closer;
-        $modeLabel = $meeting->isPhysical() ? 'Physical Meeting' : 'Online Meeting';
+        $modeLabel = $meeting->isPhysical()
+            ? 'Physical Meeting'
+            : ($meeting->isLegacyZoom() ? 'Online Meeting (Zoom)' : 'Online Meeting (Google Meet)');
 
         $description = "SalesCRM ArtxPro — {$modeLabel}\n"
             . "Company: " . ($meeting->lead?->business_name ?? 'Client') . "\n"
@@ -304,26 +807,48 @@ class GoogleCalendarService
             if ($meeting->effective_maps_url) {
                 $description .= "Google Maps: " . $meeting->effective_maps_url . "\n";
             }
-        } elseif ($meeting->zoom_join_url) {
+        } elseif ($meeting->isLegacyZoom() && $meeting->zoom_join_url) {
             $location = $meeting->zoom_join_url;
-            $description .= "\nZoom Join URL: " . $meeting->zoom_join_url . "\n";
+            $description .= "\nHistorical Zoom Join URL: " . $meeting->zoom_join_url . "\n";
+        } elseif (!empty($meeting->google_meet_url)) {
+            $description .= "\nGoogle Meet Link: " . $meeting->google_meet_url . "\n";
         }
 
         $payload = [
-            'summary' => '[' . ($meeting->isPhysical() ? 'Physical' : 'Online') . '] ' . $meeting->title,
+            'summary' => '[' . ($meeting->isPhysical() ? 'Physical' : 'Google Meet') . '] ' . $meeting->title,
             'description' => $description,
             'start' => [
                 'dateTime' => $meeting->scheduled_start_utc->toRfc3339String(),
-                'timeZone' => 'UTC',
+                'timeZone' => $meeting->client_timezone ?: 'Asia/Karachi',
             ],
             'end' => [
                 'dateTime' => $meeting->scheduled_end_utc->toRfc3339String(),
-                'timeZone' => 'UTC',
+                'timeZone' => $meeting->client_timezone ?: 'Asia/Karachi',
+            ],
+            'extendedProperties' => [
+                'private' => [
+                    'crm_meeting_id' => (string) $meeting->id,
+                    'crm_source' => 'salescrm_artxpro',
+                ],
             ],
         ];
 
         if ($location) {
             $payload['location'] = $location;
+        }
+
+        // Request Google Meet conference generation ONLY for Google Meet online meetings that don't yet have a link.
+        // Preserves existing Meet links untouched during rescheduling!
+        $requestingMeetConference = $meeting->isGoogleMeet() && empty($meeting->google_meet_url);
+        if ($requestingMeetConference) {
+            $payload['conferenceData'] = [
+                'createRequest' => [
+                    'requestId' => $meeting->google_meet_request_id ?: ('artxpro-meeting-' . $meeting->id),
+                    'conferenceSolutionKey' => [
+                        'type' => 'hangoutsMeet',
+                    ],
+                ],
+            ];
         }
 
         // Deduplicate all attendees: Sales Person, Sales Head, Client, and External Invited Members
@@ -352,34 +877,159 @@ class GoogleCalendarService
         $payload['attendees'] = array_values($deduped);
 
         $calendarId = urlencode($conn->calendar_id ?: 'primary');
+        $query = http_build_query([
+            'conferenceDataVersion' => 1,
+            'sendUpdates' => 'all',
+        ]);
+
         $url = $existingEventId
-            ? "https://www.googleapis.com/calendar/v3/calendars/{$calendarId}/events/" . urlencode($existingEventId)
-            : "https://www.googleapis.com/calendar/v3/calendars/{$calendarId}/events";
+            ? "https://www.googleapis.com/calendar/v3/calendars/{$calendarId}/events/" . urlencode($existingEventId) . "?{$query}"
+            : "https://www.googleapis.com/calendar/v3/calendars/{$calendarId}/events?{$query}";
 
         try {
-            $response = $existingEventId
-                ? Http::timeout(20)->withToken($token)->patch($url, $payload)
-                : Http::timeout(20)->withToken($token)->post($url, $payload);
+            $response = $this->sendCalendarRequest($token, $existingEventId ? 'patch' : 'post', $url, $payload);
 
+            // Auto-refresh token once on 401
             if ($response->status() === 401) {
                 $newToken = $this->refreshAccessToken($conn);
                 if ($newToken) {
-                    $response = $existingEventId
-                        ? Http::timeout(20)->withToken($newToken)->patch($url, $payload)
-                        : Http::timeout(20)->withToken($newToken)->post($url, $payload);
+                    $token = $newToken;
+                    $response = $this->sendCalendarRequest($token, $existingEventId ? 'patch' : 'post', $url, $payload);
                 }
             }
 
-            if ($response->successful()) {
-                $conn->update(['last_synced_at' => now(), 'last_error' => null]);
-                return $response->json('id') ?? $existingEventId;
+            // Transient rate-limit / 503 single backoff retry
+            if (in_array($response->status(), [429, 503], true)) {
+                usleep(350000);
+                $response = $this->sendCalendarRequest($token, $existingEventId ? 'patch' : 'post', $url, $payload);
             }
 
-            Log::warning('Google Calendar Event Sync Failed: ' . $response->body());
+            // If PATCH returned 404 (event deleted manually in Google Calendar), re-create cleanly once
+            if ($existingEventId && $response->status() === 404) {
+                $createUrl = "https://www.googleapis.com/calendar/v3/calendars/{$calendarId}/events?{$query}";
+                $response = $this->sendCalendarRequest($token, 'post', $createUrl, $payload);
+            }
+
+            if (!$response->successful()) {
+                $errMsg = (string) ($response->json('error.message') ?? ('Google Calendar API error (HTTP ' . $response->status() . ')'));
+                if ($response->status() === 403) {
+                    $conn->update([
+                        'sync_status' => 'error',
+                        'reauthorization_required' => true,
+                        'last_sync_error_code' => 'insufficient_permissions',
+                        'last_error' => $errMsg,
+                    ]);
+                } elseif ($response->status() === 429) {
+                    $conn->update([
+                        'last_sync_error_code' => 'rate_limited',
+                        'last_error' => 'Google Calendar API rate limit reached. Please retry in a moment.',
+                    ]);
+                }
+                Log::warning('Google Calendar Event Sync Failed', ['meeting_id' => $meeting->id, 'status' => $response->status()]);
+                return $this->eventFailure($errMsg);
+            }
+
+            $eventData = $response->json() ?? [];
+            $eventId = (string) ($eventData['id'] ?? $existingEventId ?? '');
+            $conference = $this->extractConferenceInfo($eventData);
+
+            // Handle asynchronous conference creation (`statusCode === 'pending'`) safely without creating duplicates
+            if ($requestingMeetConference && empty($conference['meet_url']) && $conference['status'] === 'pending' && $eventId !== '') {
+                $getUrl = "https://www.googleapis.com/calendar/v3/calendars/{$calendarId}/events/" . urlencode($eventId);
+                for ($attempt = 0; $attempt < 3; $attempt++) {
+                    usleep(250000);
+                    $pollRes = Http::timeout(15)->withToken($token)->get($getUrl);
+                    if ($pollRes->successful()) {
+                        $eventData = $pollRes->json() ?? $eventData;
+                        $conference = $this->extractConferenceInfo($eventData);
+                        if (!empty($conference['meet_url']) || $conference['status'] !== 'pending') {
+                            break;
+                        }
+                    }
+                }
+            }
+
+            $conn->update([
+                'last_synced_at' => now(),
+                'last_error' => null,
+                'last_sync_error_code' => null,
+                'sync_status' => 'connected',
+            ]);
+
+            return [
+                'ok' => true,
+                'event_id' => $eventId ?: null,
+                'html_link' => $eventData['htmlLink'] ?? null,
+                'meet_url' => $conference['meet_url'] ?: $meeting->google_meet_url,
+                'meet_code' => $conference['meet_code'] ?: $meeting->google_meet_code,
+                'conference_id' => $conference['conference_id'] ?: $meeting->google_meet_conference_id,
+                'conference_status' => $conference['status'],
+                'conference_error' => $conference['error'],
+                'error' => null,
+            ];
         } catch (Exception $e) {
             Log::warning('Google Calendar Event Sync Exception: ' . $e->getMessage());
+            return $this->eventFailure($e->getMessage());
+        }
+    }
+
+    protected function sendCalendarRequest(string $token, string $method, string $url, array $payload)
+    {
+        $http = Http::timeout(20)->withToken($token);
+        return $method === 'patch'
+            ? $http->patch($url, $payload)
+            : $http->post($url, $payload);
+    }
+
+    /**
+     * Extract Google Meet join URI, conference code, and async creation status from Google Calendar event payload.
+     *
+     * @return array{meet_url: ?string, meet_code: ?string, conference_id: ?string, status: ?string, error: ?string}
+     */
+    protected function extractConferenceInfo(array $eventData): array
+    {
+        $meetUrl = !empty($eventData['hangoutLink']) ? trim((string) $eventData['hangoutLink']) : null;
+        $confData = is_array($eventData['conferenceData'] ?? null) ? $eventData['conferenceData'] : [];
+
+        if (!$meetUrl && !empty($confData['entryPoints']) && is_array($confData['entryPoints'])) {
+            foreach ($confData['entryPoints'] as $entry) {
+                if (($entry['entryPointType'] ?? null) === 'video' && !empty($entry['uri'])) {
+                    $meetUrl = trim((string) $entry['uri']);
+                    break;
+                }
+            }
         }
 
-        return null;
+        $conferenceId = !empty($confData['conferenceId']) ? (string) $confData['conferenceId'] : null;
+        $meetCode = Meeting::extractMeetCodeFromUrl($meetUrl) ?: $conferenceId;
+        $statusCode = $confData['createRequest']['status']['statusCode'] ?? ($meetUrl ? 'success' : null);
+
+        $error = null;
+        if ($statusCode === 'failure') {
+            $error = 'Google Calendar reported conference creation failure for this event.';
+        }
+
+        return [
+            'meet_url' => $meetUrl,
+            'meet_code' => $meetCode,
+            'conference_id' => $conferenceId,
+            'status' => $statusCode,
+            'error' => $error,
+        ];
+    }
+
+    protected function eventFailure(string $error): array
+    {
+        return [
+            'ok' => false,
+            'event_id' => null,
+            'html_link' => null,
+            'meet_url' => null,
+            'meet_code' => null,
+            'conference_id' => null,
+            'conference_status' => 'failure',
+            'conference_error' => $error,
+            'error' => $error,
+        ];
     }
 }

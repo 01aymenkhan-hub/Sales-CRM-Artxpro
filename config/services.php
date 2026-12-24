@@ -20,23 +20,23 @@ return [
         'client_id' => env('GOOGLE_CLIENT_ID'),
         'client_secret' => env('GOOGLE_CLIENT_SECRET'),
         'redirect_uri' => env('GOOGLE_REDIRECT_URI') ?: rtrim((string) (env('APP_URL') ?: env('RENDER_EXTERNAL_URL', 'http://localhost:8000')), '/') . '/integrations/google/callback',
+        // Future-ready toggle for eligible Google Workspace accounts (disabled by default for standard free Gmail accounts)
+        'workspace_artifacts_enabled' => filter_var(env('GOOGLE_WORKSPACE_ARTIFACTS_ENABLED', false), FILTER_VALIDATE_BOOLEAN),
+        // Modular Drive / Artifact scopes reserved for future Google Workspace activation (NOT requested on free Gmail accounts)
+        'future_workspace_drive_scopes' => [
+            'https://www.googleapis.com/auth/drive.readonly',
+        ],
     ],
 
     'google_maps' => [
         'api_key' => env('GOOGLE_MAPS_API_KEY'),
     ],
 
-    'zoom' => [
-        'account_id' => env('ZOOM_ACCOUNT_ID'),
-        'client_id' => env('ZOOM_CLIENT_ID'),
-        'client_secret' => env('ZOOM_CLIENT_SECRET'),
-    ],
-
     'slack' => [
         'webhook_url' => env('SLACK_WEBHOOK_URL'),
         'bot_token' => env('SLACK_BOT_TOKEN'),
         'channel_id' => env('SLACK_CHANNEL_ID'),
-        'channel_name' => env('SLACK_CHANNEL_NAME', '#sales-team'),
+        'channel_name' => env('SLACK_CHANNEL_NAME', '#sales-day-shift'),
     ],
 
     'whatsapp' => [

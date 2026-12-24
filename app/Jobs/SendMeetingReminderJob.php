@@ -38,9 +38,11 @@ class SendMeetingReminderJob implements ShouldQueue
         $clientName = $meeting->lead?->business_name ?? 'Client';
         $url = route('meetings.show', $meeting->id);
         $salesPerson = $meeting->salesPerson ?? $meeting->closer;
+        $providerLabel = $meeting->isLegacyZoom() ? 'Zoom' : 'Google Meet';
+        $joinUrl = $meeting->effective_join_url;
         $locationOrLink = $meeting->isPhysical()
             ? ('Location: ' . ($meeting->location_address ?: 'Office') . ($meeting->location_details ? ' (' . $meeting->location_details . ')' : ''))
-            : ('Zoom link: ' . ($meeting->zoom_join_url ?: 'Pending'));
+            : ($providerLabel . ' link: ' . ($joinUrl ?: 'Pending'));
 
         if ($salesPerson) {
             $localTime = $meeting->getLocalStart($salesPerson->timezone ?: 'Asia/Karachi')->format('g:i A T');

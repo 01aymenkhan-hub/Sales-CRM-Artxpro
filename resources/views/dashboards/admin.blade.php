@@ -267,17 +267,26 @@
             </div>
             <div class="space-y-3">
                 @forelse($recentMeetings as $meeting)
-                    <a href="{{ route('meetings.show', $meeting->id) }}" class="block p-3 rounded-xl border crm-border hover:border-[#365CF5]/50 transition-colors">
-                        <div class="flex items-center justify-between gap-2">
-                            <span class="font-semibold text-sm truncate" style="color: var(--text-primary);">{{ $meeting->lead?->business_name ?? 'Meeting' }}</span>
-                            <span class="crm-badge {{ $meeting->meeting_mode === 'physical' ? 'badge-amber' : 'badge-blue' }} text-[10px]">
-                                {{ $meeting->meeting_mode === 'physical' ? 'Physical' : 'Online' }}
-                            </span>
-                        </div>
-                        <div class="mt-1 text-xs" style="color: var(--text-muted);">
-                            {{ $meeting->scheduled_start_utc?->copy()->timezone('Asia/Karachi')->format('M d, h:i A') }} PKT · {{ $meeting->salesPerson?->name ?? $meeting->closer?->name }}
-                        </div>
-                    </a>
+                    <div class="p-3 rounded-xl border crm-border hover:border-[#365CF5]/50 transition-colors">
+                        <a href="{{ route('meetings.show', $meeting->id) }}" class="block">
+                            <div class="flex items-center justify-between gap-2">
+                                <span class="font-semibold text-sm truncate" style="color: var(--text-primary);">{{ $meeting->lead?->business_name ?? 'Meeting' }}</span>
+                                <span class="crm-badge {{ $meeting->isPhysical() ? 'badge-amber' : ($meeting->isLegacyZoom() ? 'badge-slate' : 'badge-blue') }} text-[10px]">
+                                    {{ $meeting->isPhysical() ? 'Physical' : ($meeting->isLegacyZoom() ? 'Zoom (Legacy)' : 'Google Meet') }}
+                                </span>
+                            </div>
+                            <div class="mt-1 text-xs" style="color: var(--text-muted);">
+                                {{ $meeting->scheduled_start_utc?->copy()->timezone('Asia/Karachi')->format('M d, h:i A') }} PKT · {{ $meeting->salesPerson?->name ?? $meeting->closer?->name }}
+                            </div>
+                        </a>
+                        @if($meeting->isOnline() && $meeting->effective_join_url && $meeting->status === 'confirmed')
+                            <div class="mt-2 pt-1.5 border-t crm-border flex items-center justify-between gap-2">
+                                <a href="{{ route('meetings.join', $meeting->id) }}" target="_blank" rel="noopener" class="text-[11px] font-bold text-[#365CF5] hover:underline">
+                                    {{ $meeting->isLegacyZoom() ? 'Join Zoom ↗' : 'Join Google Meet ↗' }}
+                                </a>
+                            </div>
+                        @endif
+                    </div>
                 @empty
                     <p class="text-xs py-6 text-center" style="color: var(--text-muted);">No meetings booked yet.</p>
                 @endforelse

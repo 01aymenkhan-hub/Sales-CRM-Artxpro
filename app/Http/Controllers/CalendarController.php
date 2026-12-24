@@ -77,7 +77,8 @@ class CalendarController extends Controller
         $salesPersons = $user->isAdmin()
             ? User::whereHas('role', fn($q) => $q->where('name', 'sales_person'))->orderBy('name')->get()
             : collect();
-        $googleConnected = (bool) $user->calendarConnection;
+        $googleConnection = $user->calendarConnection;
+        $googleConnected = (bool) $googleConnection?->isUsableForOnlineMeetings();
 
         return view('calendar.index', compact(
             'currentMonth',
@@ -86,7 +87,8 @@ class CalendarController extends Controller
             'upcomingList',
             'userTz',
             'salesPersons',
-            'googleConnected'
+            'googleConnected',
+            'googleConnection'
         ));
     }
 }

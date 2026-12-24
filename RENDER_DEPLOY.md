@@ -13,7 +13,7 @@ This repository (`01aymenkhan-hub/Sales-CRM-Artxpro`) is pre-configured for **1-
    - **`salescrm-artxpro`** — Docker Web Service (PHP 8.3 + Apache + Vite production build + embedded queue worker & scheduler)
 4. Enter the required **`APP_KEY`** when prompted:
    - Generate locally with `php artisan key:generate --show` (format: `base64:...`) and paste it.
-   - All optional integration keys (`GOOGLE_CLIENT_ID`, `ZOOM_*`, `SLACK_WEBHOOK_URL`, `GOOGLE_MAPS_API_KEY`, `WHATSAPP_*`) can be left blank now and added later via Render Environment or inside **Sales Head → Integrations**.
+   - All optional integration keys (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `SLACK_WEBHOOK_URL`, `GOOGLE_MAPS_API_KEY`, `WHATSAPP_*`) can be left blank now and added later via Render Environment or inside **Sales Head → Integrations**. (Unified Google OAuth powers both **Google Calendar** and **Google Meet**.)
 5. Click **Apply** and wait for the Docker build & `/up` health check to turn **Live**.
 
 ---
@@ -48,7 +48,7 @@ On first boot, `RUN_SEEDER=true` creates the 2 Day-Shift profiles and starter ac
 
 Once Render assigns your live HTTPS URL (e.g. `https://salescrm-artxpro.onrender.com`), configure these endpoints whenever you connect each integration:
 
-- **Google Calendar OAuth Redirect URI:**
+- **Unified Google Calendar & Google Meet OAuth Redirect URI:**
   `https://<your-render-domain>/integrations/google/callback`
 - **Official Meta WhatsApp Cloud API Webhook:**
   `https://<your-render-domain>/webhooks/whatsapp`

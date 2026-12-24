@@ -91,17 +91,15 @@ Route::middleware(['auth', 'active'])->group(function () {
     Route::delete('/notifications/push/subscriptions/{subscription}', [NotificationController::class, 'destroyPushSubscription'])->name('notifications.push.destroy');
     Route::post('/notifications/test', [NotificationController::class, 'sendTest'])->name('notifications.test')->middleware('throttle:10,1');
 
-    // Integrations (Google Calendar for BOTH roles; Zoom, Slack, Google Maps & Paid Ads for Sales Head)
+    // Integrations (Unified Google Calendar & Google Meet for BOTH roles; Slack, Google Maps & Paid Ads for Sales Head)
     Route::get('/integrations', [IntegrationController::class, 'index'])->name('integrations.index');
     Route::get('/integrations/google/connect', [IntegrationController::class, 'connectGoogle'])->name('integrations.google.connect');
+    Route::get('/integrations/google/reconnect', [IntegrationController::class, 'reconnectGoogle'])->name('integrations.google.reconnect');
     Route::get('/integrations/google/callback', [IntegrationController::class, 'googleCallback'])->name('integrations.google.callback');
+    Route::post('/integrations/google/test', [IntegrationController::class, 'testGoogle'])->name('integrations.google.test');
     Route::post('/integrations/google/disconnect', [IntegrationController::class, 'disconnectGoogle'])->name('integrations.google.disconnect');
 
     Route::middleware(['role:admin'])->group(function () {
-        Route::post('/integrations/settings', [IntegrationController::class, 'updateSettings'])->name('integrations.settings.update');
-        Route::post('/integrations/zoom/connect', [IntegrationController::class, 'connectZoom'])->name('integrations.zoom.connect');
-        Route::post('/integrations/zoom/test', [IntegrationController::class, 'testZoom'])->name('integrations.zoom.test');
-        Route::post('/integrations/zoom/disconnect', [IntegrationController::class, 'disconnectZoom'])->name('integrations.zoom.disconnect');
         Route::post('/integrations/slack', [IntegrationController::class, 'updateSlack'])->name('integrations.slack.update');
         Route::post('/integrations/slack/test', [IntegrationController::class, 'testSlack'])->name('integrations.slack.test');
         Route::post('/integrations/google-maps', [IntegrationController::class, 'updateGoogleMaps'])->name('integrations.maps.update');
@@ -186,6 +184,8 @@ Route::middleware(['auth', 'active'])->group(function () {
     Route::post('/meetings/check-availability', [MeetingController::class, 'checkAvailability'])->name('meetings.check_availability');
     Route::get('/meetings/{meeting}', [MeetingController::class, 'show'])->name('meetings.show');
     Route::get('/meetings/{meeting}/join', [MeetingController::class, 'join'])->name('meetings.join');
+    Route::post('/meetings/{meeting}/sync-meet', [MeetingController::class, 'syncGoogleMeet'])->name('meetings.sync_meet');
+    Route::post('/meetings/{meeting}/recording-consent', [MeetingController::class, 'updateRecordingConsent'])->name('meetings.recording_consent');
     Route::post('/meetings/{meeting}/cancel', [MeetingController::class, 'cancel'])->name('meetings.cancel');
     Route::post('/meetings/{meeting}/outcome', [MeetingController::class, 'recordOutcome'])->name('meetings.outcome');
 

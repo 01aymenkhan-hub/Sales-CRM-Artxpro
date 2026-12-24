@@ -18,9 +18,9 @@
                         <input type="radio" name="meeting_mode" value="online" {{ old('meeting_mode', 'online') === 'online' ? 'checked' : '' }} onchange="toggleMeetingMode()" class="mt-1 text-[#365CF5]">
                         <div>
                             <div class="font-display font-bold text-sm flex items-center gap-1.5" style="color: var(--text-primary);">
-                                <i data-lucide="video" class="w-4 h-4 text-[#365CF5]"></i> Online Meeting (Zoom)
+                                <i data-lucide="video" class="w-4 h-4 text-[#365CF5]"></i> Online Meeting (Google Meet)
                             </div>
-                            <p class="text-xs mt-0.5" style="color: var(--text-muted);">Auto-creates Zoom link &amp; syncs to Google Calendar + sends email invites.</p>
+                            <p class="text-xs mt-0.5" style="color: var(--text-muted);">Auto-creates a unique Google Meet link via Google Calendar &amp; invites all attendees.</p>
                         </div>
                     </label>
                     <label class="p-4 rounded-2xl border-2 cursor-pointer transition-all flex items-start gap-3" id="mode-card-physical">
@@ -33,6 +33,28 @@
                         </div>
                     </label>
                 </div>
+            </div>
+
+            <!-- Live Google Meet / Organizer Connection Readiness Banner -->
+            @php
+                $anyGoogleConnected = ($myGoogleConnection && $myGoogleConnection->isUsableForOnlineMeetings())
+                    || $salesHeads->contains(fn($h) => $h->calendarConnection?->isUsableForOnlineMeetings())
+                    || $salesPersons->contains(fn($p) => $p->calendarConnection?->isUsableForOnlineMeetings());
+            @endphp
+            <div id="google-meet-readiness-banner" class="p-3.5 rounded-xl border text-xs flex flex-wrap items-center justify-between gap-2 {{ $anyGoogleConnected ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-800 dark:text-emerald-200' : 'bg-amber-500/10 border-amber-500/30 text-amber-800 dark:text-amber-200' }}">
+                <div class="flex items-start gap-2">
+                    <i data-lucide="{{ $anyGoogleConnected ? 'check-circle-2' : 'alert-triangle' }}" class="w-4 h-4 mt-0.5 flex-shrink-0"></i>
+                    <div>
+                        @if($myGoogleConnection && $myGoogleConnection->isUsableForOnlineMeetings())
+                            <strong>Your Google Account is connected ({{ $myGoogleConnection->google_email }}).</strong> Online meetings will automatically create a Google Calendar event and Google Meet link.
+                        @elseif($anyGoogleConnected)
+                            <strong>Team Google Calendar fallback available.</strong> Connect your own Google Account in Integrations to organize Google Meet calls under your account.
+                        @else
+                            <strong>Google Account required for Online Google Meet calls.</strong> Connect your Google Account in Integrations to auto-generate Google Meet links &amp; Calendar invites.
+                        @endif
+                    </div>
+                </div>
+                <a href="{{ route('integrations.index') }}" class="btn-secondary text-xs py-1 px-3 flex-shrink-0">Google Integrations</a>
             </div>
 
             <!-- Lead & Title -->
@@ -232,6 +254,7 @@ function toggleMeetingMode() {
     const mode = document.querySelector('input[name="meeting_mode"]:checked')?.value || 'online';
     const isPhysical = mode === 'physical';
     document.getElementById('physical-location-section').classList.toggle('hidden', !isPhysical);
+    document.getElementById('google-meet-readiness-banner')?.classList.toggle('hidden', isPhysical);
     document.getElementById('location_address').required = isPhysical;
 
     document.getElementById('mode-card-online').classList.toggle('border-[#365CF5]', !isPhysical);

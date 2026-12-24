@@ -119,7 +119,8 @@ class OnlineAndPhysicalMeetingsTest extends TestCase
         $this->actingAs($this->rep)
             ->post('/meetings', [
                 'lead_id' => $lead2->id,
-                'meeting_mode' => 'online',
+                'meeting_mode' => 'physical',
+                'location_address' => 'Clifton Block 4, Karachi',
                 'sales_head_id' => $this->head->id,
                 'sales_person_id' => $this->rep->id,
                 'meeting_date' => $date,

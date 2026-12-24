@@ -17,10 +17,10 @@ use App\Services\AuditService;
 use App\Services\CloserAvailabilityService;
 use App\Services\DncService;
 use App\Services\GoogleCalendarService;
+use App\Services\GoogleMeetService;
 use App\Services\NotificationService;
 use App\Services\NotInterestedService;
 use App\Services\SlackService;
-use App\Services\ZoomService;
 use App\Support\TimezoneHelper;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
@@ -34,8 +34,8 @@ class MeetingController extends Controller
 {
     public function __construct(
         protected CloserAvailabilityService $availabilityService,
-        protected ZoomService $zoomService,
         protected GoogleCalendarService $googleCalendarService,
+        protected GoogleMeetService $googleMeetService,
         protected NotificationService $notificationService,
         protected NotInterestedService $notInterestedService,
         protected AchievementService $achievementService,
@@ -109,15 +109,19 @@ class MeetingController extends Controller
                 ->get()
             : Lead::whereNotIn('status', ['not_interested', 'dnc', 'deal_won'])->orderBy('business_name')->get();
 
-        $salesPersons = User::whereHas('role', fn($q) => $q->where('name', 'sales_person'))
+        $salesPersons = User::with('calendarConnection')
+            ->whereHas('role', fn($q) => $q->where('name', 'sales_person'))
             ->where('status', 'active')
             ->orderBy('name')
             ->get();
 
         $salesHeads = $this->availabilityService->getAllActiveSalesHeads();
+        $salesHeads->load('calendarConnection');
         $defaultDuration = (int) SystemSetting::get('default_meeting_duration', '60');
         $timezones = \DateTimeZone::listIdentifiers();
         $googleMapsApiKey = trim((string) (SystemSetting::get('google_maps_api_key') ?: config('services.google_maps.api_key', '')));
+        $googleConfigured = $this->googleCalendarService->isConfigured();
+        $myGoogleConnection = $user->calendarConnection;
 
         return view('meetings.create', compact(
             'lead',
@@ -126,7 +130,9 @@ class MeetingController extends Controller
             'salesHeads',
             'defaultDuration',
             'timezones',
-            'googleMapsApiKey'
+            'googleMapsApiKey',
+            'googleConfigured',
+            'myGoogleConnection'
         ));
     }
 
@@ -278,6 +284,16 @@ class MeetingController extends Controller
             $salesPerson = User::with('role')->find($lead->assigned_sales_person_id);
         }
 
+        // Validate Google Account connection for online Google Meet meetings when Google OAuth is configured
+        $organizerUser = $salesPerson ?? $salesHead;
+        if ($validated['meeting_mode'] === 'online' && $this->googleCalendarService->isConfigured()) {
+            $orgCheck = $this->googleCalendarService->validateOrganizerForOnlineBooking($salesPerson, $salesHead);
+            if (!$orgCheck['ok']) {
+                return $this->bookingErrorResponse($request, 'meeting_mode', (string) $orgCheck['message']);
+            }
+            $organizerUser = $orgCheck['organizer'] ?? $organizerUser;
+        }
+
         // Auto-build Google Maps URL for Physical Meetings
         $mapsUrl = null;
         if ($validated['meeting_mode'] === 'physical') {
@@ -295,9 +311,20 @@ class MeetingController extends Controller
         $bookingError = null;
 
         $meeting = DB::transaction(function () use (
-            $lead, $user, $salesPerson, $salesHead, $startUtc, $endUtc, $duration, $validated, $mapsUrl, $bookMeetingColumn, &$bookingError
+            $lead, $user, $salesPerson, $salesHead, $organizerUser, $startUtc, $endUtc, $duration, $validated, $mapsUrl, $bookMeetingColumn, &$bookingError
         ) {
             $lockedLead = Lead::whereKey($lead->id)->lockForUpdate()->firstOrFail();
+
+            // Prevent duplicate confirmed meeting for the same lead in an overlapping time window
+            $duplicateForLead = Meeting::where('lead_id', $lockedLead->id)
+                ->where('status', 'confirmed')
+                ->where('scheduled_start_utc', '<', $endUtc)
+                ->where('scheduled_end_utc', '>', $startUtc)
+                ->exists();
+            if ($duplicateForLead) {
+                $bookingError = 'A confirmed meeting for this lead is already scheduled during this time slot (duplicate prevented).';
+                return null;
+            }
 
             // Lock Sales Head & Sales Person rows to prevent concurrent double-booking
             User::whereKey($salesHead->id)->lockForUpdate()->first();
@@ -321,6 +348,7 @@ class MeetingController extends Controller
 
             $modeLabel = $validated['meeting_mode'] === 'physical' ? 'Physical Meeting' : 'Online Consultation';
             $title = !empty($validated['title']) ? trim($validated['title']) : "{$modeLabel} — {$lockedLead->business_name}";
+            $isPhysical = $validated['meeting_mode'] === 'physical';
 
             $meeting = Meeting::create([
                 'lead_id' => $lockedLead->id,
@@ -328,13 +356,16 @@ class MeetingController extends Controller
                 'sales_person_id' => $salesPerson?->id,
                 'closer_id' => $salesPerson?->id ?? $salesHead->id,
                 'sales_head_id' => $salesHead->id,
+                'organizer_user_id' => $organizerUser?->id,
                 'assigned_to_sales_head' => $salesPerson === null,
                 'meeting_mode' => $validated['meeting_mode'],
-                'location_address' => $validated['meeting_mode'] === 'physical' ? trim((string) $validated['location_address']) : null,
-                'location_details' => $validated['meeting_mode'] === 'physical' && !empty($validated['location_details']) ? trim((string) $validated['location_details']) : null,
-                'location_place_id' => $validated['meeting_mode'] === 'physical' ? ($validated['location_place_id'] ?? null) : null,
-                'location_lat' => $validated['meeting_mode'] === 'physical' ? ($validated['location_lat'] ?? null) : null,
-                'location_lng' => $validated['meeting_mode'] === 'physical' ? ($validated['location_lng'] ?? null) : null,
+                'meeting_provider' => $isPhysical ? Meeting::PROVIDER_PHYSICAL : Meeting::PROVIDER_GOOGLE_MEET,
+                'google_meet_status' => $isPhysical ? 'not_applicable' : 'pending',
+                'location_address' => $isPhysical ? trim((string) $validated['location_address']) : null,
+                'location_details' => $isPhysical && !empty($validated['location_details']) ? trim((string) $validated['location_details']) : null,
+                'location_place_id' => $isPhysical ? ($validated['location_place_id'] ?? null) : null,
+                'location_lat' => $isPhysical ? ($validated['location_lat'] ?? null) : null,
+                'location_lng' => $isPhysical ? ($validated['location_lng'] ?? null) : null,
                 'location_maps_url' => $mapsUrl,
                 'title' => $title,
                 'agenda' => trim($validated['agenda']),
@@ -401,35 +432,37 @@ class MeetingController extends Controller
             return $this->bookingErrorResponse($request, 'meeting_time', $bookingError ?: 'Selected slot is unavailable.');
         }
 
-        // Fail-safe Integrations: Zoom (Online only), Google Calendar (Sales Person + Sales Head + Invitees), Emails, In-App, Slack
-        if ($meeting->isOnline()) {
-            $this->zoomService->createMeeting($meeting);
-        }
+        // Synchronize Google Calendar + auto-generate Google Meet conference link FIRST so all notifications & emails contain the Meet URL!
         $this->googleCalendarService->syncMeeting($meeting);
+        $meeting->refresh();
+
         $this->notificationService->notifyMeetingScheduled($meeting);
         $this->slackService->notifyMeetingScheduled($meeting);
         SendMeetingInvitationEmailsJob::dispatch($meeting->id);
         $this->achievementService->evaluateUser($salesPerson ?? $user);
 
-        $modeDesc = $meeting->isPhysical() ? 'Physical Meeting' : 'Online Meeting';
+        $modeDesc = $meeting->isPhysical() ? 'Physical Meeting' : 'Online Google Meet';
 
         if ($request->wantsJson()) {
             $viewerTz = $user->timezone ?: 'Asia/Karachi';
             return response()->json([
                 'success' => true,
-                'message' => "{$modeDesc} booked! Invitations & confirmation emails queued for all attendees.",
+                'message' => "{$modeDesc} booked! Calendar event & invitations queued for all attendees.",
                 'meeting' => [
                     'id' => $meeting->id,
                     'title' => $meeting->title,
                     'meeting_mode' => $meeting->meeting_mode,
+                    'meeting_provider' => $meeting->meeting_provider,
                     'location_address' => $meeting->location_address,
                     'location_maps_url' => $meeting->effective_maps_url,
+                    'google_meet_url' => $meeting->google_meet_url,
+                    'google_meet_status' => $meeting->google_meet_status,
                     'status' => $meeting->status,
                     'sales_person_name' => $salesPerson?->name,
                     'sales_head_name' => $salesHead->name,
                     'viewer_slot_label' => TimezoneHelper::formatRange($meeting->scheduled_start_utc, $meeting->scheduled_end_utc, $viewerTz, true),
                     'show_url' => route('meetings.show', $meeting->id),
-                    'join_url' => $meeting->isOnline() && $meeting->zoom_join_url ? route('meetings.join', $meeting->id) : null,
+                    'join_url' => $meeting->isOnline() && $meeting->effective_join_url ? route('meetings.join', $meeting->id) : null,
                 ],
                 'calling_column_id' => $bookMeetingColumn?->id,
                 'is_locked_book_meeting' => true,
@@ -437,7 +470,7 @@ class MeetingController extends Controller
         }
 
         return redirect()->route('meetings.show', $meeting->id)
-            ->with('success', "{$modeDesc} booked with Sales Head ({$salesHead->name})! Email invitations sent to all participants and client.");
+            ->with('success', "{$modeDesc} booked with Sales Head ({$salesHead->name})! Calendar & email invitations dispatched.");
     }
 
     protected function bookingErrorResponse(Request $request, string $field, string $message): RedirectResponse|JsonResponse
@@ -468,16 +501,28 @@ class MeetingController extends Controller
             'closer',
             'bookedBy',
             'salesHead',
+            'organizer.calendarConnection',
             'invitees',
+            'participants',
+            'artifacts',
             'attendance',
             'outcome',
             'reschedulingRequests.requestedBy',
         ]);
 
         $canJoinMeeting = $user->canJoinMeeting($meeting);
-        $hasZoomLink = !empty($meeting->zoom_join_url);
+        $hasJoinLink = !empty($meeting->effective_join_url);
+        $artifactsVm = $this->googleMeetService->getArtifactsViewModel($meeting);
+        $organizerResolved = $this->googleCalendarService->resolveOrganizerConnection($meeting);
+        $organizerConnection = $organizerResolved['connection'];
 
-        return view('meetings.show', compact('meeting', 'canJoinMeeting', 'hasZoomLink'));
+        return view('meetings.show', compact(
+            'meeting',
+            'canJoinMeeting',
+            'hasJoinLink',
+            'artifactsVm',
+            'organizerConnection'
+        ));
     }
 
     public function join(Meeting $meeting): RedirectResponse
@@ -487,18 +532,74 @@ class MeetingController extends Controller
             abort(403, 'Unauthorized to join this meeting.');
         }
 
-        $joinUrl = trim((string) $meeting->zoom_join_url);
+        $joinUrl = trim((string) $meeting->effective_join_url);
         if ($joinUrl === '' || (!str_starts_with($joinUrl, 'https://') && !str_starts_with($joinUrl, 'http://'))) {
             return redirect()->route('meetings.show', $meeting->id)
-                ->with('info', 'Zoom meeting link has not been provisioned yet.');
+                ->with('info', 'Google Meet link has not been provisioned yet. Ensure the organizer Google Account is connected and click Retry Google Meet Sync.');
         }
 
         AuditService::log('meeting_join_accessed', $meeting, null, [
             'user_id' => $user->id,
             'role' => $user->role?->name,
+            'provider' => $meeting->meeting_provider,
         ], $user);
 
         return redirect()->away($joinUrl);
+    }
+
+    /**
+     * Retry Google Calendar + Google Meet provisioning (if pending/failed) and/or pull verified Meet session & participant data.
+     */
+    public function syncGoogleMeet(Meeting $meeting): RedirectResponse
+    {
+        $user = Auth::user();
+        if (!$user->canAccessMeeting($meeting)) {
+            abort(403, 'Unauthorized to sync Google Meet data for this meeting.');
+        }
+
+        if ($meeting->isPhysical()) {
+            $ok = $this->googleCalendarService->syncMeeting($meeting);
+            return back()->with($ok ? 'success' : 'info', $ok ? 'Physical meeting synced with Google Calendar.' : ($meeting->fresh()->google_sync_error ?: 'Unable to sync with Google Calendar.'));
+        }
+
+        if ($meeting->isLegacyZoom()) {
+            return back()->with('info', 'This is a preserved historical Zoom meeting record. Google Meet sync applies to Google Meet meetings.');
+        }
+
+        if (empty($meeting->google_meet_url) || in_array($meeting->google_meet_status, ['pending', 'creating', 'failed'], true)) {
+            $synced = $this->googleCalendarService->syncMeeting($meeting);
+            $meeting->refresh();
+            if (!$synced || empty($meeting->google_meet_url)) {
+                return back()->withErrors(['google_meet' => $meeting->google_meet_error ?: $meeting->google_sync_error ?: 'Unable to provision Google Meet link yet.']);
+            }
+            return back()->with('success', 'Google Calendar event & Google Meet link provisioned successfully!');
+        }
+
+        $result = $this->googleMeetService->syncMeetingSessionData($meeting, $user);
+
+        return $result['ok']
+            ? back()->with('success', $result['message'])
+            : back()->withErrors(['google_meet' => $result['message']]);
+    }
+
+    /**
+     * Participant privacy & recording consent toggle (future-ready for Google Workspace recording).
+     */
+    public function updateRecordingConsent(Request $request, Meeting $meeting): RedirectResponse
+    {
+        $user = Auth::user();
+        if (!$user->canAccessMeeting($meeting)) {
+            abort(403);
+        }
+
+        $consentRequired = $request->boolean('recording_consent_required');
+        $meeting->update(['recording_consent_required' => $consentRequired]);
+
+        AuditService::log('meeting_recording_consent_updated', $meeting, null, [
+            'recording_consent_required' => $consentRequired,
+        ], $user);
+
+        return back()->with('success', 'Participant recording consent preference updated.');
     }
 
     public function cancel(Request $request, Meeting $meeting): RedirectResponse|JsonResponse
@@ -558,7 +659,9 @@ class MeetingController extends Controller
         });
 
         $meeting->refresh();
+        $this->googleCalendarService->cancelMeetingEvent($meeting);
         $this->notificationService->notifyMeetingCancelled($meeting, $user, $reason);
+        $this->slackService->notifyMeetingCancelled($meeting, $reason);
 
         if ($request->wantsJson()) {
             return response()->json([

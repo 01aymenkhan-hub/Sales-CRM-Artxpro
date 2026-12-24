@@ -371,7 +371,7 @@ class DayShiftDemoSeeder extends Seeder
             'notified_at' => now()->subHours(2),
         ]);
 
-        // Upcoming Online Zoom Meeting (Ayesha + Sales Head + UI/UX Designer)
+        // Upcoming Online Google Meet Call (Ayesha + Sales Head + Paid Ads Specialist)
         $onlineStart = now('Asia/Karachi')->addDays(2)->setTime(15, 0)->setTimezone('UTC');
         $onlineMeeting = Meeting::create([
             'lead_id' => $leadApex->id,
@@ -379,7 +379,9 @@ class DayShiftDemoSeeder extends Seeder
             'sales_person_id' => $ayesha->id,
             'closer_id' => $ayesha->id,
             'sales_head_id' => $head->id,
+            'organizer_user_id' => $ayesha->id,
             'meeting_mode' => 'online',
+            'meeting_provider' => Meeting::PROVIDER_GOOGLE_MEET,
             'title' => 'Online Strategy Call — Apex Dental & Implant Center',
             'agenda' => 'Audit current dental clinic patient acquisition funnel and pitch Google Ads + Meta Leads package.',
             'notes' => 'Client prefers concise 45-min presentation.',
@@ -388,8 +390,9 @@ class DayShiftDemoSeeder extends Seeder
             'duration_minutes' => 45,
             'client_timezone' => 'Asia/Karachi',
             'closer_timezone' => 'Asia/Karachi',
-            'zoom_meeting_id' => '84920193847',
-            'zoom_join_url' => 'https://zoom.us/j/84920193847',
+            'google_meet_status' => 'pending',
+            'recording_status' => 'unsupported_account',
+            'transcript_status' => 'unsupported_account',
             'status' => 'confirmed',
             'is_first_meeting' => true,
         ]);
@@ -1184,7 +1187,7 @@ class DayShiftDemoSeeder extends Seeder
             'category' => 'rescheduling',
             'severity' => 'info',
             'title' => 'Reschedule Requested: Apex Dental & Implant Center',
-            'message' => 'Ayesha Siddiqui requested moving the Zoom call by 1 hour to 4:00 PM PKT.',
+            'message' => 'Ayesha Siddiqui requested moving the Google Meet call by 1 hour to 4:00 PM PKT.',
             'action_url' => route('rescheduling.index'),
             'read_at' => null,
         ]);

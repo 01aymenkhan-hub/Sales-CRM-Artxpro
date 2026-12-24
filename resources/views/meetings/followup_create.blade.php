@@ -2,7 +2,7 @@
 
 @section('title', 'Book Follow-up Meeting — ' . $lead->business_name)
 @section('header_title', 'Book Follow-up Meeting — ' . $lead->business_name)
-@section('header_subtitle', 'Online Zoom or Physical Google Maps meeting · Sales Head mandatory')
+@section('header_subtitle', 'Online Google Meet or Physical Google Maps meeting · Sales Head mandatory')
 
 @section('content')
 <div class="max-w-3xl mx-auto">
@@ -13,7 +13,7 @@
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <label class="p-3.5 rounded-xl border crm-border cursor-pointer flex items-center gap-2.5 text-sm font-bold">
                     <input type="radio" name="meeting_mode" value="online" checked onchange="toggleFuMode()" class="text-[#365CF5]">
-                    Online Meeting (Zoom)
+                    Online Meeting (Google Meet)
                 </label>
                 <label class="p-3.5 rounded-xl border crm-border cursor-pointer flex items-center gap-2.5 text-sm font-bold">
                     <input type="radio" name="meeting_mode" value="physical" onchange="toggleFuMode()" class="text-amber-500">
