@@ -92,7 +92,7 @@
                                         <span class="text-[10px] ml-1 crm-badge badge-slate">{{ $inv->role_label ?: 'Team' }}</span>
                                         <div class="text-[10px]" style="color: var(--text-muted);">{{ $inv->email }}</div>
                                     </div>
-                                    @if($inv->invite_sent_at)
+                                    @if($inv->notified_at)
                                         <span class="text-[10px] font-bold text-emerald-600">✓ Sent</span>
                                     @endif
                                 </div>

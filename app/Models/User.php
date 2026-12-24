@@ -205,6 +205,18 @@ class User extends Authenticatable
         return trim((string) $clean);
     }
 
+    public static function inferRoleFromName(?string $name): ?string
+    {
+        $raw = (string) $name;
+        if (preg_match('/\(\s*(?:admin(?:\s*\/\s*sales\s*head)?|sales\s*head)\s*\)/iu', $raw)) {
+            return 'admin';
+        }
+        if (preg_match('/\(\s*(?:sales\s*person|booker|meeting\s*booker|closer)\s*\)/iu', $raw)) {
+            return 'sales_person';
+        }
+        return null;
+    }
+
     public static function roleBadgeMeta(?string $role, ?string $fallbackName = null): array
     {
         $normalized = strtolower(trim((string) $role));
@@ -271,6 +283,12 @@ class User extends Authenticatable
 
         return (int) ($meeting->sales_person_id ?? 0) === (int) $this->id
             || (int) ($meeting->booked_by_id ?? 0) === (int) $this->id
-            || (int) ($meeting->closer_id ?? 0) === (int) $this->id;
+            || (int) ($meeting->closer_id ?? 0) === (int) $this->id
+            || (int) ($meeting->sales_head_id ?? 0) === (int) $this->id;
+    }
+
+    public function canAccessMeeting(Meeting $meeting): bool
+    {
+        return $this->canJoinMeeting($meeting);
     }
 }

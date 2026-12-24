@@ -59,7 +59,7 @@ class LeaderboardService
             ->get();
 
         $currency = SystemSetting::get('default_currency', 'PKR');
-        $prevRanks = $this->getPreviousRanks('sales_person', $periodType, $start);
+        $prevRanks = $this->getPreviousRanks('overall', $periodType, $start);
 
         $rows = $salesPersons->map(function (User $person) use ($start, $end, $currency) {
             $qualifiedLeads = Lead::where(fn($q) => $q->where('assigned_sales_person_id', $person->id)->orWhere('assigned_booker_id', $person->id))
@@ -217,27 +217,25 @@ class LeaderboardService
         $entries = $this->getSalesPersonLeaderboard($start, $end, $periodType);
         $saved = 0;
 
-        foreach (['sales_person', 'overall'] as $type) {
-            foreach ($entries as $entry) {
-                LeaderboardSnapshot::updateOrCreate(
-                    [
-                        'board_type' => $type,
-                        'period_type' => $periodType,
-                        'period_start' => $start->toDateString(),
-                        'user_id' => $entry['user_id'],
-                    ],
-                    [
-                        'period_end' => $end->toDateString(),
-                        'rank_position' => $entry['rank'],
-                        'previous_rank' => $entry['previous_rank'],
-                        'rank_change' => $entry['rank_change'],
-                        'performance_score' => $entry['performance_score'],
-                        'target_completion_pct' => $entry['target_completion_pct'],
-                        'metrics_json' => $entry['metrics'],
-                    ]
-                );
-                $saved++;
-            }
+        foreach ($entries as $entry) {
+            LeaderboardSnapshot::updateOrCreate(
+                [
+                    'board_type' => 'overall',
+                    'period_type' => $periodType,
+                    'period_start' => $start->toDateString(),
+                    'user_id' => $entry['user_id'],
+                ],
+                [
+                    'period_end' => $end->toDateString(),
+                    'rank_position' => $entry['rank'],
+                    'previous_rank' => $entry['previous_rank'],
+                    'rank_change' => $entry['rank_change'],
+                    'performance_score' => $entry['performance_score'],
+                    'target_completion_pct' => $entry['target_completion_pct'],
+                    'metrics_json' => $entry['metrics'],
+                ]
+            );
+            $saved++;
         }
 
         return $saved;

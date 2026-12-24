@@ -50,6 +50,11 @@ class ProjectUpdate extends Model
         return $this->belongsTo(User::class, 'user_id');
     }
 
+    public function user(): BelongsTo
+    {
+        return $this->author();
+    }
+
     public function document(): BelongsTo
     {
         return $this->belongsTo(Document::class);

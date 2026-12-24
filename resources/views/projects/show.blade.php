@@ -36,8 +36,8 @@
                     <i data-lucide="receipt" class="w-3.5 h-3.5 text-emerald-500"></i> Payment Receipt
                 </a>
             @endif
-            @if($project->alreadyClient?->source_lead_id)
-                <a href="{{ route('whatsapp.open_lead', $project->alreadyClient->source_lead_id) }}" class="btn-success text-xs py-2 px-3">
+            @if($project->alreadyClient?->lead_id)
+                <a href="{{ route('whatsapp.open_lead', $project->alreadyClient->lead_id) }}" class="btn-success text-xs py-2 px-3">
                     <i data-lucide="message-circle" class="w-3.5 h-3.5"></i> Open Client WhatsApp
                 </a>
             @endif
