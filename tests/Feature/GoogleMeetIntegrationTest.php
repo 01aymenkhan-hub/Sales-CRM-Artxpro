@@ -153,7 +153,7 @@ class GoogleMeetIntegrationTest extends TestCase
                     'access_token' => 'ya29.calendar-only-token',
                     'refresh_token' => '1//refresh-calendar-only',
                     'expires_in' => 3600,
-                    'scope' => 'openid email profile https://www.googleapis.com/auth/calendar.events',
+                    'scope' => 'openid https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/userinfo.profile https://www.googleapis.com/auth/calendar.events',
                 ], 200)
                 ->push([
                     'access_token' => 'ya29.full-meet-token',
@@ -164,8 +164,15 @@ class GoogleMeetIntegrationTest extends TestCase
             'www.googleapis.com/oauth2/v2/userinfo' => Http::response([
                 'email' => 'hamza.personal@gmail.com',
             ], 200),
-            'www.googleapis.com/calendar/v3/calendars/primary' => Http::response(['id' => 'primary'], 200),
-            'oauth2.googleapis.com/tokeninfo*' => Http::response(['scope' => GoogleCalendarService::OAUTH_SCOPES], 200),
+            'oauth2.googleapis.com/tokeninfo*' => Http::sequence()
+                ->push(['scope' => 'openid https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/userinfo.profile https://www.googleapis.com/auth/calendar.events'], 200)
+                ->push(['scope' => GoogleCalendarService::OAUTH_SCOPES], 200)
+                ->push(['scope' => GoogleCalendarService::OAUTH_SCOPES], 200),
+            'www.googleapis.com/calendar/v3/calendars/primary/events?*' => Http::response(['items' => []], 200),
+            'meet.googleapis.com/v2/conferenceRecords?*' => Http::sequence()
+                ->push(['error' => ['status' => 'PERMISSION_DENIED', 'message' => 'Request had insufficient authentication scopes.']], 403)
+                ->push(['conferenceRecords' => []], 200)
+                ->push(['conferenceRecords' => []], 200),
             'oauth2.googleapis.com/revoke' => Http::response([], 200),
         ]);
 
@@ -215,10 +222,17 @@ class GoogleMeetIntegrationTest extends TestCase
         $page->assertOk()
             ->assertSee('Google Calendar &amp; Google Meet', false)
             ->assertSee('hamza.personal@gmail.com')
-            ->assertSee('Google Meet Authorized')
+            ->assertSee('Calendar Verified')
+            ->assertSee('Google Meet Verified')
+            ->assertSee('All Required Scopes Verified')
             ->assertDontSee('ya29.full-meet-token')
             ->assertDontSee('1//refresh-full-meet')
             ->assertDontSee('Zoom Online Meetings');
+
+        // Confirm calendars.get (which caused 403 insufficient scopes) is NEVER called!
+        Http::assertNotSent(fn($req) => preg_match('#calendar/v3/calendars/primary(\?|$)#', $req->url()) === 1);
+        Http::assertSent(fn($req) => str_contains($req->url(), 'calendar/v3/calendars/primary/events'));
+        Http::assertSent(fn($req) => str_contains($req->url(), 'meet.googleapis.com/v2/conferenceRecords'));
 
         // 7. Disconnect revokes token upstream and removes record
         $this->actingAs($this->hamza)
@@ -667,5 +681,48 @@ class GoogleMeetIntegrationTest extends TestCase
         $failedMeeting = Meeting::where('lead_id', $lead2->id)->firstOrFail();
         $this->assertEquals('failed', $failedMeeting->google_meet_status);
         $this->assertStringContainsString('temporary outage', (string) $failedMeeting->google_meet_error);
+    }
+
+    public function test_independent_connection_test_reports_calendar_verified_when_meet_api_is_disabled(): void
+    {
+        $conn = $this->createGoogleConnection($this->hamza, 'hamza.partial@gmail.com', true);
+
+        Http::fake([
+            'oauth2.googleapis.com/tokeninfo*' => Http::response(['scope' => GoogleCalendarService::OAUTH_SCOPES], 200),
+            'www.googleapis.com/calendar/v3/calendars/primary/events?*' => Http::response(['items' => []], 200),
+            'meet.googleapis.com/v2/conferenceRecords?*' => Http::response([
+                'error' => [
+                    'code' => 403,
+                    'status' => 'PERMISSION_DENIED',
+                    'message' => 'Google Meet REST API has not been used in project 12345 before or it is disabled.',
+                    'details' => [
+                        ['reason' => 'SERVICE_DISABLED'],
+                    ],
+                ],
+            ], 403),
+        ]);
+
+        $this->actingAs($this->hamza)
+            ->post('/integrations/google/test')
+            ->assertRedirect(route('integrations.index'))
+            ->assertSessionHasErrors('google');
+
+        $conn->refresh();
+        $this->assertEquals('verified', $conn->calendar_test_status);
+        $this->assertTrue($conn->hasCalendarVerified());
+        $this->assertEquals('error', $conn->meet_test_status);
+        $this->assertFalse($conn->hasMeetVerified());
+        $this->assertFalse($conn->isFullyVerified());
+        $this->assertFalse($conn->reauthorization_required); // API disabled in GCP, not missing OAuth consent
+        $this->assertStringContainsString('API is not enabled in your Google Cloud project', (string) $conn->meet_last_error);
+
+        // UI truthfully shows Calendar Verified + Google Meet Error and NEVER shows "All Required Scopes Verified"
+        $this->actingAs($this->hamza)
+            ->get('/integrations')
+            ->assertOk()
+            ->assertSee('Calendar Verified')
+            ->assertSee('Google Meet Error')
+            ->assertSee('API is not enabled in your Google Cloud project')
+            ->assertDontSee('All Required Scopes Verified');
     }
 }

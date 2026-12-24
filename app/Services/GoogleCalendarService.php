@@ -14,15 +14,15 @@ use Illuminate\Support\Facades\Log;
 class GoogleCalendarService
 {
     public const REQUIRED_SCOPES = [
-        'openid',
-        'email',
-        'profile',
+        UserCalendarConnection::SCOPE_OPENID,
+        UserCalendarConnection::SCOPE_USERINFO_EMAIL,
+        UserCalendarConnection::SCOPE_USERINFO_PROFILE,
         UserCalendarConnection::SCOPE_CALENDAR_EVENTS,
         UserCalendarConnection::SCOPE_MEET_SPACE_CREATED,
         UserCalendarConnection::SCOPE_MEET_SPACE_READONLY,
     ];
 
-    public const OAUTH_SCOPES = 'openid email profile https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/meetings.space.created https://www.googleapis.com/auth/meetings.space.readonly';
+    public const OAUTH_SCOPES = 'openid https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/userinfo.profile https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/meetings.space.created https://www.googleapis.com/auth/meetings.space.readonly';
 
     public function isConfigured(): bool
     {
@@ -176,13 +176,17 @@ class GoogleCalendarService
                     'calendar_id' => $existing?->calendar_id ?: 'primary',
                     'granted_scopes' => implode(' ', $scopeList),
                     'calendar_authorized' => $calendarAuthorized,
+                    'calendar_test_status' => $calendarAuthorized ? 'not_tested' : 'error',
+                    'calendar_last_error' => $calendarAuthorized ? null : 'Google Calendar events scope was not granted during OAuth authorization.',
                     'meet_authorized' => $meetAuthorized,
+                    'meet_test_status' => $meetAuthorized ? 'not_tested' : 'error',
+                    'meet_last_error' => $meetAuthorized ? null : 'Google Meet scopes (meetings.space.created / meetings.space.readonly) were not fully granted.',
                     'reauthorization_required' => $reauthRequired,
                     'sync_status' => $calendarAuthorized ? 'connected' : 'error',
                     'last_synced_at' => now(),
-                    'last_tested_at' => now(),
+                    'last_tested_at' => null,
                     'last_error' => $calendarAuthorized
-                        ? ($meetAuthorized ? null : 'Google Calendar connected, but Google Meet scopes were not fully granted. Reconnect to grant Meet permissions.')
+                        ? ($meetAuthorized ? null : 'Google Calendar scope granted, but Google Meet scopes were not fully granted. Reconnect to grant Meet permissions.')
                         : 'Google Calendar permission was not granted during authorization.',
                     'last_sync_error_code' => $calendarAuthorized ? ($meetAuthorized ? null : 'missing_meet_scopes') : 'missing_calendar_scope',
                 ]
@@ -343,139 +347,254 @@ class GoogleCalendarService
     }
 
     /**
-     * Verify live Google Calendar API access & check granted Google Meet scopes without exposing secrets.
+     * Independently verify live Google Calendar API (events.list — covered by calendar.events)
+     * and Google Meet REST API v2 (conferenceRecords.list — covered by meetings.space.readonly / meetings.space.created),
+     * plus inspect actual live OAuth scopes from tokeninfo without exposing any credentials.
      *
-     * @return array{ok: bool, message: string, calendar_ok: bool, meet_authorized: bool, reauth_required: bool}
+     * Note: Does NOT call calendars.get (which requires broader calendar/calendar.readonly scopes) and
+     * does NOT test Google Workspace-only recording/transcription endpoints.
+     *
+     * @return array{
+     *     ok: bool,
+     *     message: string,
+     *     calendar_ok: bool,
+     *     calendar_error: ?string,
+     *     meet_ok: bool,
+     *     meet_error: ?string,
+     *     meet_authorized: bool,
+     *     reauth_required: bool,
+     *     granted_scopes: array<int, string>,
+     *     missing_scopes: array<int, string>
+     * }
      */
     public function testConnection(UserCalendarConnection $conn): array
     {
         $token = $this->getValidAccessToken($conn);
         if (!$token) {
-            $conn->update(['last_tested_at' => now()]);
+            $err = $conn->last_error ?: 'Unable to obtain a valid Google access token. Please reconnect your Google account.';
+            $conn->update([
+                'calendar_test_status' => 'error',
+                'calendar_last_error' => $err,
+                'meet_test_status' => 'error',
+                'meet_last_error' => $err,
+                'last_tested_at' => now(),
+            ]);
+
             return [
                 'ok' => false,
-                'message' => $conn->last_error ?: 'Unable to obtain a valid Google access token. Please reconnect your Google account.',
+                'message' => $err,
                 'calendar_ok' => false,
-                'meet_authorized' => $conn->hasMeetScopes(),
+                'calendar_error' => $err,
+                'meet_ok' => false,
+                'meet_error' => $err,
+                'meet_authorized' => false,
                 'reauth_required' => true,
+                'granted_scopes' => $conn->granted_scopes_list,
+                'missing_scopes' => $conn->missing_required_scopes,
             ];
         }
+
+        // Step 1: Inspect live tokeninfo scopes so we never trust stale stored scope flags
+        $grantedScopes = $conn->granted_scopes_list;
+        try {
+            $infoRes = Http::timeout(10)->get('https://oauth2.googleapis.com/tokeninfo', ['access_token' => $token]);
+            if ($infoRes->successful() && $infoRes->json('scope')) {
+                $grantedScopes = array_values(array_unique(array_filter(
+                    preg_split('/[\s,]+/', (string) $infoRes->json('scope')) ?: []
+                )));
+                $conn->granted_scopes = implode(' ', $grantedScopes);
+            }
+        } catch (Exception $e) {
+            // Proceed to live endpoint verification; tokeninfo failure shouldn't mask actual API tests
+        }
+
+        $hasCalendarScope = in_array(UserCalendarConnection::SCOPE_CALENDAR_EVENTS, $grantedScopes, true);
+        $hasMeetCreatedScope = in_array(UserCalendarConnection::SCOPE_MEET_SPACE_CREATED, $grantedScopes, true);
+        $hasMeetReadScope = in_array(UserCalendarConnection::SCOPE_MEET_SPACE_READONLY, $grantedScopes, true);
+        $hasMeetScopes = $hasMeetCreatedScope && $hasMeetReadScope;
+
+        // Step 2: Independently test Google Calendar API using events.list (covered by calendar.events)
+        $calendarOk = false;
+        $calendarError = null;
+        $calendarErrCode = null;
+        $calendarNeedsReauth = !$hasCalendarScope;
 
         try {
             $calendarId = urlencode($conn->calendar_id ?: 'primary');
-            $res = Http::timeout(15)
-                ->withToken($token)
-                ->get("https://www.googleapis.com/calendar/v3/calendars/{$calendarId}");
+            $calUrl = "https://www.googleapis.com/calendar/v3/calendars/{$calendarId}/events?" . http_build_query([
+                'maxResults' => 1,
+                'singleEvents' => 'true',
+                'timeMin' => now()->toRfc3339String(),
+            ]);
 
-            if ($res->status() === 401) {
+            $calRes = Http::timeout(15)->withToken($token)->get($calUrl);
+            if ($calRes->status() === 401) {
                 $newToken = $this->refreshAccessToken($conn);
                 if ($newToken) {
                     $token = $newToken;
-                    $res = Http::timeout(15)
-                        ->withToken($token)
-                        ->get("https://www.googleapis.com/calendar/v3/calendars/{$calendarId}");
+                    $calRes = Http::timeout(15)->withToken($token)->get($calUrl);
                 }
             }
-
-            if (!$res->successful()) {
-                $errCode = $res->status() === 429 ? 'rate_limited' : ('http_' . $res->status());
-                $errMsg = (string) ($res->json('error.message') ?? ('Calendar API check failed (HTTP ' . $res->status() . ')'));
-                $needsReauth = in_array($res->status(), [401, 403], true);
-
-                $conn->update([
-                    'sync_status' => 'error',
-                    'reauthorization_required' => $needsReauth ? true : $conn->reauthorization_required,
-                    'last_tested_at' => now(),
-                    'last_sync_error_code' => $errCode,
-                    'last_error' => $errMsg,
-                ]);
-
-                IntegrationLog::create([
-                    'service' => 'google_calendar',
-                    'event_name' => 'connection_test',
-                    'status' => 'failure',
-                    'payload' => ['user_id' => $conn->user_id],
-                    'response' => ['http_status' => $res->status()],
-                    'error_message' => $errMsg,
-                ]);
-
-                return [
-                    'ok' => false,
-                    'message' => 'Google connection test failed: ' . $errMsg,
-                    'calendar_ok' => false,
-                    'meet_authorized' => $conn->hasMeetScopes(),
-                    'reauth_required' => $needsReauth,
-                ];
+            if (in_array($calRes->status(), [429, 503], true)) {
+                usleep(300000);
+                $calRes = Http::timeout(15)->withToken($token)->get($calUrl);
             }
 
-            // Refresh actual granted scopes via tokeninfo if available
-            $meetAuthorized = $conn->hasMeetScopes();
-            $calendarAuthorized = true;
-            $reauthRequired = $conn->needsReauthorization();
-
-            $infoRes = Http::timeout(10)->get('https://oauth2.googleapis.com/tokeninfo', ['access_token' => $token]);
-            if ($infoRes->successful() && $infoRes->json('scope')) {
-                $scopes = array_values(array_unique(array_filter(preg_split('/[\s,]+/', (string) $infoRes->json('scope')) ?: [])));
-                $calendarAuthorized = in_array(UserCalendarConnection::SCOPE_CALENDAR_EVENTS, $scopes, true);
-                $meetAuthorized = in_array(UserCalendarConnection::SCOPE_MEET_SPACE_CREATED, $scopes, true)
-                    && in_array(UserCalendarConnection::SCOPE_MEET_SPACE_READONLY, $scopes, true);
-                $reauthRequired = !$calendarAuthorized || !$meetAuthorized || empty($conn->refresh_token);
-
-                $conn->granted_scopes = implode(' ', $scopes);
+            if ($calRes->successful()) {
+                $calendarOk = true;
+            } else {
+                $calendarErrCode = $this->extractGoogleErrorCode($calRes->json(), $calRes->status());
+                $calendarError = $this->formatGoogleApiError('Google Calendar (events.list)', $calRes->json(), $calRes->status());
+                $calendarNeedsReauth = $calendarNeedsReauth || $this->isScopeOrAuthError($calRes->json(), $calRes->status());
             }
-
-            $conn->fill([
-                'calendar_authorized' => $calendarAuthorized,
-                'meet_authorized' => $meetAuthorized,
-                'reauthorization_required' => $reauthRequired,
-                'sync_status' => 'connected',
-                'last_tested_at' => now(),
-                'last_synced_at' => now(),
-                'last_error' => $reauthRequired
-                    ? 'Google Calendar is reachable, but Google Meet scopes need reauthorization. Click Reconnect Account.'
-                    : null,
-                'last_sync_error_code' => $reauthRequired ? 'missing_meet_scopes' : null,
-            ])->save();
 
             IntegrationLog::create([
                 'service' => 'google_calendar',
-                'event_name' => 'connection_test',
-                'status' => 'success',
-                'payload' => [
-                    'user_id' => $conn->user_id,
-                    'calendar_authorized' => $calendarAuthorized,
-                    'meet_authorized' => $meetAuthorized,
-                ],
+                'event_name' => 'connection_test_events_list',
+                'status' => $calendarOk ? 'success' : 'failure',
+                'payload' => ['user_id' => $conn->user_id, 'endpoint' => 'calendar.v3.events.list'],
+                'response' => ['http_status' => $calRes->status(), 'error_code' => $calendarErrCode],
+                'error_message' => $calendarError,
             ]);
-
-            $email = $conn->google_email ?: 'Google Account';
-            $msg = $reauthRequired
-                ? "Google Calendar verified ({$email}), but Google Meet permissions require reauthorization. Click Reconnect Account."
-                : "Google Calendar & Google Meet connection verified successfully ({$email}).";
-
-            return [
-                'ok' => true,
-                'message' => $msg,
-                'calendar_ok' => true,
-                'meet_authorized' => $meetAuthorized,
-                'reauth_required' => $reauthRequired,
-            ];
         } catch (Exception $e) {
-            $conn->update([
-                'sync_status' => 'error',
-                'last_tested_at' => now(),
-                'last_sync_error_code' => 'network_error',
-                'last_error' => $e->getMessage(),
-            ]);
-
-            return [
-                'ok' => false,
-                'message' => 'Google connection test error: ' . $e->getMessage(),
-                'calendar_ok' => false,
-                'meet_authorized' => $conn->hasMeetScopes(),
-                'reauth_required' => $conn->needsReauthorization(),
-            ];
+            $calendarErrCode = 'network_error';
+            $calendarError = 'Google Calendar test error: ' . $e->getMessage();
         }
+
+        // Step 3: Independently test Google Meet REST API v2 using conferenceRecords.list (covered by meetings.space.readonly)
+        // Does NOT test Workspace-only recordings/transcripts endpoints.
+        $meetOk = false;
+        $meetError = null;
+        $meetErrCode = null;
+        $meetNeedsReauth = !$hasMeetScopes;
+
+        try {
+            $meetUrl = 'https://meet.googleapis.com/v2/conferenceRecords?' . http_build_query(['pageSize' => 1]);
+            $meetRes = Http::timeout(15)->withToken($token)->get($meetUrl);
+
+            if ($meetRes->status() === 401) {
+                $newToken = $this->refreshAccessToken($conn);
+                if ($newToken) {
+                    $token = $newToken;
+                    $meetRes = Http::timeout(15)->withToken($token)->get($meetUrl);
+                }
+            }
+            if (in_array($meetRes->status(), [429, 503], true)) {
+                usleep(300000);
+                $meetRes = Http::timeout(15)->withToken($token)->get($meetUrl);
+            }
+
+            if ($meetRes->successful()) {
+                $meetOk = true;
+            } else {
+                $meetErrCode = $this->extractGoogleErrorCode($meetRes->json(), $meetRes->status());
+                $meetError = $this->formatGoogleApiError('Google Meet API (conferenceRecords.list)', $meetRes->json(), $meetRes->status());
+                $meetNeedsReauth = $meetNeedsReauth || $this->isScopeOrAuthError($meetRes->json(), $meetRes->status());
+            }
+
+            IntegrationLog::create([
+                'service' => 'google_meet',
+                'event_name' => 'connection_test_conference_records',
+                'status' => $meetOk ? 'success' : 'failure',
+                'payload' => ['user_id' => $conn->user_id, 'endpoint' => 'meet.v2.conferenceRecords.list'],
+                'response' => ['http_status' => $meetRes->status(), 'error_code' => $meetErrCode],
+                'error_message' => $meetError,
+            ]);
+        } catch (Exception $e) {
+            $meetErrCode = 'network_error';
+            $meetError = 'Google Meet API test error: ' . $e->getMessage();
+        }
+
+        // Step 4: Persist strictly factual independent statuses
+        $reauthRequired = $calendarNeedsReauth || $meetNeedsReauth || empty($conn->refresh_token);
+        $combinedErrors = array_values(array_filter([$calendarError, $meetError]));
+        $overallSyncStatus = $calendarOk ? 'connected' : 'error';
+
+        $conn->fill([
+            'granted_scopes' => implode(' ', $grantedScopes),
+            'calendar_authorized' => $hasCalendarScope && $calendarOk,
+            'calendar_test_status' => $calendarOk ? 'verified' : 'error',
+            'calendar_last_error' => $calendarError,
+            'meet_authorized' => $hasMeetScopes && $meetOk,
+            'meet_test_status' => $meetOk ? 'verified' : 'error',
+            'meet_last_error' => $meetError,
+            'reauthorization_required' => $reauthRequired,
+            'sync_status' => $overallSyncStatus,
+            'last_tested_at' => now(),
+            'last_synced_at' => $calendarOk ? now() : $conn->last_synced_at,
+            'last_error' => !empty($combinedErrors) ? implode(' | ', $combinedErrors) : null,
+            'last_sync_error_code' => $calendarErrCode ?: $meetErrCode,
+        ])->save();
+
+        $email = $conn->google_email ?: 'Google Account';
+        $allOk = $calendarOk && $meetOk && !$reauthRequired;
+
+        if ($allOk) {
+            $msg = "Google Calendar & Google Meet verified successfully ({$email}). Both live API checks passed.";
+        } elseif ($calendarOk && !$meetOk) {
+            $msg = "Google Calendar verified ({$email}), but Google Meet API check failed: {$meetError}";
+        } elseif (!$calendarOk && $meetOk) {
+            $msg = "Google Meet API verified ({$email}), but Google Calendar check failed: {$calendarError}";
+        } else {
+            $msg = 'Google connection test failed: ' . implode(' | ', $combinedErrors);
+        }
+
+        return [
+            'ok' => $allOk,
+            'message' => $msg,
+            'calendar_ok' => $calendarOk,
+            'calendar_error' => $calendarError,
+            'meet_ok' => $meetOk,
+            'meet_error' => $meetError,
+            'meet_authorized' => $hasMeetScopes && $meetOk,
+            'reauth_required' => $reauthRequired,
+            'granted_scopes' => $grantedScopes,
+            'missing_scopes' => $conn->missing_required_scopes,
+        ];
+    }
+
+    protected function extractGoogleErrorCode(?array $json, int $httpStatus): string
+    {
+        if ($httpStatus === 429) {
+            return 'rate_limited';
+        }
+        $reason = $json['error']['errors'][0]['reason']
+            ?? $json['error']['details'][0]['reason']
+            ?? $json['error']['status']
+            ?? null;
+
+        return is_string($reason) && $reason !== '' ? strtolower($reason) : ('http_' . $httpStatus);
+    }
+
+    protected function isScopeOrAuthError(?array $json, int $httpStatus): bool
+    {
+        if ($httpStatus === 401) {
+            return true;
+        }
+        if ($httpStatus !== 403) {
+            return false;
+        }
+        $raw = strtolower(json_encode($json ?? []));
+        // SERVICE_DISABLED / accessNotConfigured means API needs enabling in GCP Console, not missing user OAuth consent
+        if (str_contains($raw, 'service_disabled') || str_contains($raw, 'accessnotconfigured') || str_contains($raw, 'has not been used in project')) {
+            return false;
+        }
+        return str_contains($raw, 'insufficient') || str_contains($raw, 'scope') || str_contains($raw, 'permission');
+    }
+
+    protected function formatGoogleApiError(string $label, ?array $json, int $httpStatus): string
+    {
+        $rawMsg = (string) ($json['error']['message'] ?? ('HTTP ' . $httpStatus));
+        $rawJson = strtolower(json_encode($json ?? []));
+
+        if (str_contains($rawJson, 'service_disabled') || str_contains($rawJson, 'accessnotconfigured') || str_contains($rawJson, 'has not been used in project')) {
+            return "{$label}: API is not enabled in your Google Cloud project. Enable it in Google Cloud Console -> APIs & Services -> Library. ({$rawMsg})";
+        }
+        if (str_contains($rawJson, 'insufficient') || str_contains($rawJson, 'insufficientpermissions')) {
+            return "{$label}: Insufficient OAuth scopes on this token. Click Reconnect Account to grant updated permissions. ({$rawMsg})";
+        }
+
+        return "{$label} failed (HTTP {$httpStatus}): {$rawMsg}";
     }
 
     /**

@@ -39,8 +39,9 @@ class IntegrationController extends Controller
                 'key' => 'calendar',
                 'label' => 'Google Calendar Events',
                 'scope' => UserCalendarConnection::SCOPE_CALENDAR_EVENTS,
-                'purpose' => 'Create, update, cancel events & generate Meet links',
-                'granted' => (bool) $googleConnection?->hasCalendarScope(),
+                'purpose' => 'Create, update, cancel events & generate Meet links (events.list / events.insert)',
+                'granted' => (bool) $googleConnection?->hasScope(UserCalendarConnection::SCOPE_CALENDAR_EVENTS),
+                'verified' => (bool) $googleConnection?->hasCalendarVerified(),
             ],
             [
                 'key' => 'meet_created',
@@ -48,13 +49,15 @@ class IntegrationController extends Controller
                 'scope' => UserCalendarConnection::SCOPE_MEET_SPACE_CREATED,
                 'purpose' => 'Manage Meet spaces created by this account',
                 'granted' => (bool) $googleConnection?->hasScope(UserCalendarConnection::SCOPE_MEET_SPACE_CREATED),
+                'verified' => (bool) $googleConnection?->hasMeetVerified(),
             ],
             [
                 'key' => 'meet_readonly',
                 'label' => 'Google Meet Space & Participant Read',
                 'scope' => UserCalendarConnection::SCOPE_MEET_SPACE_READONLY,
-                'purpose' => 'Read verified session timing & participant join/leave logs',
+                'purpose' => 'Read verified session timing & participant join/leave logs (conferenceRecords.list)',
                 'granted' => (bool) $googleConnection?->hasScope(UserCalendarConnection::SCOPE_MEET_SPACE_READONLY),
+                'verified' => (bool) $googleConnection?->hasMeetVerified(),
             ],
         ];
 
@@ -167,18 +170,31 @@ class IntegrationController extends Controller
 
         if ($this->googleService->handleCallback($code, $user, $redirectUri)) {
             $conn = $user->calendarConnection()->first();
+            $testResult = $conn ? $this->googleService->testConnection($conn) : null;
+            $conn?->refresh();
+
             AuditService::log('google_account_connected', null, null, [
                 'user' => $user->name,
-                'calendar_authorized' => (bool) $conn?->calendar_authorized,
-                'meet_authorized' => (bool) $conn?->meet_authorized,
+                'calendar_ok' => (bool) ($testResult['calendar_ok'] ?? false),
+                'meet_ok' => (bool) ($testResult['meet_ok'] ?? false),
+                'reauth_required' => (bool) ($testResult['reauth_required'] ?? false),
             ], $user);
+
+            if ($testResult && $testResult['ok']) {
+                return redirect()->route('integrations.index')->with('success', $testResult['message']);
+            }
+
+            if ($testResult && $testResult['calendar_ok'] && !$testResult['meet_ok']) {
+                return redirect()->route('integrations.index')->withErrors(['google' => $testResult['message']]);
+            }
 
             if ($conn && $conn->needsReauthorization()) {
                 return redirect()->route('integrations.index')
-                    ->with('info', 'Google Calendar connected, but some Google Meet permissions were not granted. Click Reconnect Account to grant full Meet access.');
+                    ->withErrors(['google' => $testResult['message'] ?? 'Google account connected, but additional permissions are required. Click Reconnect Account.']);
             }
 
-            return redirect()->route('integrations.index')->with('success', 'Google Calendar & Google Meet connected successfully!');
+            return redirect()->route('integrations.index')
+                ->withErrors(['google' => $testResult['message'] ?? 'Google account connected, but live API verification reported an error.']);
         }
 
         return redirect()->route('integrations.index')->withErrors(['google' => 'Failed to connect Google Account. Check OAuth credentials and redirect URI.']);
@@ -199,15 +215,15 @@ class IntegrationController extends Controller
         AuditService::log('google_connection_tested', null, null, [
             'user' => $user->name,
             'ok' => $result['ok'],
-            'meet_authorized' => $result['meet_authorized'],
+            'calendar_ok' => $result['calendar_ok'],
+            'meet_ok' => $result['meet_ok'],
         ], $user);
 
         if (!$result['ok']) {
             return redirect()->route('integrations.index')->withErrors(['google' => $result['message']]);
         }
 
-        return redirect()->route('integrations.index')
-            ->with($result['reauth_required'] ? 'info' : 'success', $result['message']);
+        return redirect()->route('integrations.index')->with('success', $result['message']);
     }
 
     public function disconnectGoogle(): RedirectResponse

@@ -23,15 +23,26 @@
                     </div>
 
                     <div class="flex flex-wrap items-center gap-1.5">
-                        @if($googleConnection && $googleConnection->sync_status === 'connected')
-                            <span class="crm-badge badge-emerald">Calendar Connected</span>
-                            @if($googleConnection->hasMeetScopes())
-                                <span class="crm-badge badge-blue">Google Meet Authorized</span>
+                        @if($googleConnection)
+                            @if($googleConnection->hasCalendarVerified())
+                                <span class="crm-badge badge-emerald">Calendar Verified</span>
+                            @elseif($googleConnection->calendar_test_status === 'error')
+                                <span class="crm-badge badge-rose">Calendar Error</span>
+                            @elseif($googleConnection->hasCalendarScope())
+                                <span class="crm-badge badge-amber">Calendar Unverified</span>
+                            @else
+                                <span class="crm-badge badge-rose">Calendar Scope Missing</span>
+                            @endif
+
+                            @if($googleConnection->hasMeetVerified())
+                                <span class="crm-badge badge-blue">Google Meet Verified</span>
+                            @elseif($googleConnection->meet_test_status === 'error')
+                                <span class="crm-badge badge-rose">Google Meet Error</span>
+                            @elseif($googleConnection->hasMeetScopes())
+                                <span class="crm-badge badge-amber">Google Meet Unverified</span>
                             @else
                                 <span class="crm-badge badge-amber">Meet Reauth Needed</span>
                             @endif
-                        @elseif($googleConnection && $googleConnection->sync_status === 'error')
-                            <span class="crm-badge badge-rose">Connection Error</span>
                         @else
                             <span class="crm-badge badge-slate">Not Connected</span>
                         @endif
@@ -68,11 +79,56 @@
                         </div>
                         <div>
                             <div class="text-[10px] font-bold uppercase tracking-wider" style="color: var(--text-muted);">Permission Status</div>
-                            <div class="font-semibold mt-0.5 {{ $googleConnection->needsReauthorization() ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400' }}">
-                                {{ $googleConnection->needsReauthorization() ? 'Additional Permissions Needed' : 'All Required Scopes Granted' }}
-                            </div>
+                            @if($googleConnection->isFullyVerified())
+                                <div class="font-semibold mt-0.5 text-emerald-600 dark:text-emerald-400">All Required Scopes Verified</div>
+                            @elseif($googleConnection->needsReauthorization())
+                                <div class="font-semibold mt-0.5 text-amber-600 dark:text-amber-400">Reauthorization Needed</div>
+                            @elseif($googleConnection->calendar_test_status === 'error' || $googleConnection->meet_test_status === 'error')
+                                <div class="font-semibold mt-0.5 text-rose-600 dark:text-rose-400">API Verification Error</div>
+                            @else
+                                <div class="font-semibold mt-0.5 text-amber-600 dark:text-amber-400">Pending Live Verification</div>
+                            @endif
                             <div class="text-[11px] mt-0.5" style="color: var(--text-muted);">
                                 Refresh Token: {{ !empty($googleConnection->refresh_token) ? 'Stored (Encrypted)' : 'Missing' }}
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Independent Google Calendar vs Google Meet Live Verification Status -->
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                        <div class="p-3 rounded-xl border crm-border {{ $googleConnection->hasCalendarVerified() ? 'bg-emerald-500/5 border-emerald-500/30' : ($googleConnection->calendar_test_status === 'error' ? 'bg-rose-500/5 border-rose-500/30' : 'crm-subtle') }}">
+                            <div class="flex items-center justify-between gap-2">
+                                <span class="font-bold" style="color: var(--text-primary);">Google Calendar API</span>
+                                <span class="crm-badge text-[10px] {{ $googleConnection->hasCalendarVerified() ? 'badge-emerald' : ($googleConnection->calendar_test_status === 'error' ? 'badge-rose' : 'badge-amber') }}">
+                                    {{ $googleConnection->hasCalendarVerified() ? 'Verified' : ($googleConnection->calendar_test_status === 'error' ? 'Failed' : 'Not Verified') }}
+                                </span>
+                            </div>
+                            <div class="text-[11px] mt-1" style="color: var(--text-muted);">
+                                @if($googleConnection->calendar_last_error)
+                                    <span class="text-rose-700 dark:text-rose-300 break-words">{{ $googleConnection->calendar_last_error }}</span>
+                                @elseif($googleConnection->hasCalendarVerified())
+                                    Verified via Calendar <code>events.list</code> (<code>calendar.events</code>).
+                                @else
+                                    Click <strong>Test Connection</strong> to verify Calendar API access.
+                                @endif
+                            </div>
+                        </div>
+
+                        <div class="p-3 rounded-xl border crm-border {{ $googleConnection->hasMeetVerified() ? 'bg-blue-500/5 border-blue-500/30' : ($googleConnection->meet_test_status === 'error' ? 'bg-rose-500/5 border-rose-500/30' : 'crm-subtle') }}">
+                            <div class="flex items-center justify-between gap-2">
+                                <span class="font-bold" style="color: var(--text-primary);">Google Meet REST API</span>
+                                <span class="crm-badge text-[10px] {{ $googleConnection->hasMeetVerified() ? 'badge-blue' : ($googleConnection->meet_test_status === 'error' ? 'badge-rose' : 'badge-amber') }}">
+                                    {{ $googleConnection->hasMeetVerified() ? 'Verified' : ($googleConnection->meet_test_status === 'error' ? 'Failed' : 'Not Verified') }}
+                                </span>
+                            </div>
+                            <div class="text-[11px] mt-1" style="color: var(--text-muted);">
+                                @if($googleConnection->meet_last_error)
+                                    <span class="text-rose-700 dark:text-rose-300 break-words">{{ $googleConnection->meet_last_error }}</span>
+                                @elseif($googleConnection->hasMeetVerified())
+                                    Verified via Meet <code>conferenceRecords.list</code> (<code>meetings.space.*</code>).
+                                @else
+                                    Click <strong>Test Connection</strong> to verify Meet API access.
+                                @endif
                             </div>
                         </div>
                     </div>
@@ -81,13 +137,18 @@
                         <div class="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-800 dark:text-amber-200 flex flex-wrap items-center justify-between gap-2">
                             <div class="flex items-start gap-2">
                                 <i data-lucide="shield-alert" class="w-4 h-4 mt-0.5 flex-shrink-0"></i>
-                                <span>Reauthorization required to grant updated Google Meet permissions or restore offline token refresh.</span>
+                                <div>
+                                    <span>Reauthorization required to grant missing permissions or restore offline token refresh.</span>
+                                    @if(!empty($googleConnection->missing_required_scopes))
+                                        <div class="mt-1 font-mono text-[10px]">Missing: {{ implode(', ', $googleConnection->missing_required_scopes) }}</div>
+                                    @endif
+                                </div>
                             </div>
                             <a href="{{ route('integrations.google.reconnect') }}" class="btn-primary text-xs py-1.5 px-3">Reconnect Account</a>
                         </div>
                     @endif
 
-                    @if($googleConnection->last_error)
+                    @if($googleConnection->last_error && !$googleConnection->calendar_last_error && !$googleConnection->meet_last_error)
                         <div class="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-700 dark:text-rose-300 flex items-start gap-2">
                             <i data-lucide="x-circle" class="w-4 h-4 mt-0.5 flex-shrink-0"></i>
                             <div class="min-w-0 break-words">
@@ -101,22 +162,38 @@
                     </p>
                 @endif
 
-                <!-- Permission Scope Status Checklist -->
-                <div class="space-y-1.5">
-                    <div class="text-[11px] font-bold uppercase tracking-wider" style="color: var(--text-muted);">OAuth Scope Permissions</div>
+                <!-- Permission Scope Status Checklist + Actual Granted Scopes -->
+                <div class="space-y-2">
+                    <div class="text-[11px] font-bold uppercase tracking-wider" style="color: var(--text-muted);">Required OAuth Scope Permissions</div>
                     <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
                         @foreach($googleScopeStatus as $item)
                             <div class="p-2.5 rounded-xl border crm-border text-xs flex items-start gap-2">
-                                <span class="mt-0.5 flex-shrink-0 {{ $item['granted'] ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400' }}">
-                                    <i data-lucide="{{ $item['granted'] ? 'check-circle-2' : 'circle' }}" class="w-4 h-4"></i>
+                                <span class="mt-0.5 flex-shrink-0 {{ $item['verified'] ? 'text-emerald-600 dark:text-emerald-400' : ($item['granted'] ? 'text-amber-500' : 'text-slate-400') }}">
+                                    <i data-lucide="{{ $item['verified'] ? 'check-circle-2' : ($item['granted'] ? 'clock' : 'circle') }}" class="w-4 h-4"></i>
                                 </span>
                                 <div class="min-w-0">
                                     <div class="font-semibold leading-snug" style="color: var(--text-primary);">{{ $item['label'] }}</div>
+                                    <div class="text-[10px] font-semibold mt-0.5 {{ $item['verified'] ? 'text-emerald-600 dark:text-emerald-400' : ($item['granted'] ? 'text-amber-600 dark:text-amber-400' : 'text-rose-600 dark:text-rose-400') }}">
+                                        {{ $item['verified'] ? 'Granted & API Verified' : ($item['granted'] ? 'Granted (Unverified / API Error)' : 'Not Granted') }}
+                                    </div>
                                     <div class="text-[10px] leading-snug mt-0.5" style="color: var(--text-muted);">{{ $item['purpose'] }}</div>
                                 </div>
                             </div>
                         @endforeach
                     </div>
+
+                    @if($googleConnection && !empty($googleConnection->granted_scopes_list))
+                        <details class="text-[11px] rounded-xl border crm-border p-2.5 crm-subtle">
+                            <summary class="cursor-pointer font-semibold" style="color: var(--text-secondary);">
+                                View Actual Granted Google OAuth Scopes ({{ count($googleConnection->granted_scopes_list) }})
+                            </summary>
+                            <div class="flex flex-wrap gap-1.5 mt-2">
+                                @foreach($googleConnection->granted_scopes_list as $scopeStr)
+                                    <code class="text-[10px] px-2 py-0.5 rounded-md bg-slate-200/70 dark:bg-slate-800 break-all">{{ $scopeStr }}</code>
+                                @endforeach
+                            </div>
+                        </details>
+                    @endif
                 </div>
 
                 <!-- Callback URL & Workspace Recording Info -->
@@ -276,13 +353,13 @@
                             </div>
                         </div>
                         <div class="flex flex-wrap items-center gap-1.5">
-                            @if($mConn && $mConn->sync_status === 'connected')
-                                <span class="crm-badge badge-emerald text-[10px]">Calendar OK</span>
-                                <span class="crm-badge {{ $mConn->hasMeetScopes() ? 'badge-blue' : 'badge-amber' }} text-[10px]">
-                                    {{ $mConn->hasMeetScopes() ? 'Meet OK' : 'Reauth Needed' }}
+                            @if($mConn)
+                                <span class="crm-badge {{ $mConn->hasCalendarVerified() ? 'badge-emerald' : ($mConn->calendar_test_status === 'error' ? 'badge-rose' : 'badge-amber') }} text-[10px]">
+                                    {{ $mConn->hasCalendarVerified() ? 'Calendar Verified' : ($mConn->calendar_test_status === 'error' ? 'Calendar Error' : 'Calendar Unverified') }}
                                 </span>
-                            @elseif($mConn && $mConn->sync_status === 'error')
-                                <span class="crm-badge badge-rose text-[10px]">Error</span>
+                                <span class="crm-badge {{ $mConn->hasMeetVerified() ? 'badge-blue' : ($mConn->meet_test_status === 'error' ? 'badge-rose' : 'badge-amber') }} text-[10px]">
+                                    {{ $mConn->hasMeetVerified() ? 'Meet Verified' : ($mConn->meet_test_status === 'error' ? 'Meet Error' : 'Meet Reauth') }}
+                                </span>
                             @else
                                 <span class="crm-badge badge-slate text-[10px]">Disconnected</span>
                             @endif

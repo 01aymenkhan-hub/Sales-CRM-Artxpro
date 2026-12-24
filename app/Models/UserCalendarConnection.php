@@ -10,6 +10,9 @@ class UserCalendarConnection extends Model
 {
     use HasFactory;
 
+    public const SCOPE_OPENID = 'openid';
+    public const SCOPE_USERINFO_EMAIL = 'https://www.googleapis.com/auth/userinfo.email';
+    public const SCOPE_USERINFO_PROFILE = 'https://www.googleapis.com/auth/userinfo.profile';
     public const SCOPE_CALENDAR_EVENTS = 'https://www.googleapis.com/auth/calendar.events';
     public const SCOPE_MEET_SPACE_CREATED = 'https://www.googleapis.com/auth/meetings.space.created';
     public const SCOPE_MEET_SPACE_READONLY = 'https://www.googleapis.com/auth/meetings.space.readonly';
@@ -24,7 +27,11 @@ class UserCalendarConnection extends Model
         'calendar_id',
         'granted_scopes',
         'calendar_authorized',
+        'calendar_test_status',
+        'calendar_last_error',
         'meet_authorized',
+        'meet_test_status',
+        'meet_last_error',
         'reauthorization_required',
         'sync_status',
         'last_error',
@@ -80,18 +87,58 @@ class UserCalendarConnection extends Model
 
     public function hasCalendarScope(): bool
     {
-        return (bool) $this->calendar_authorized || $this->hasScope(self::SCOPE_CALENDAR_EVENTS);
+        return $this->hasScope(self::SCOPE_CALENDAR_EVENTS)
+            || ($this->granted_scopes_list === [] && (bool) $this->calendar_authorized);
     }
 
     public function hasMeetScopes(): bool
     {
-        return (bool) $this->meet_authorized
-            || ($this->hasScope(self::SCOPE_MEET_SPACE_CREATED) && $this->hasScope(self::SCOPE_MEET_SPACE_READONLY));
+        return ($this->hasScope(self::SCOPE_MEET_SPACE_CREATED) && $this->hasScope(self::SCOPE_MEET_SPACE_READONLY))
+            || ($this->granted_scopes_list === [] && (bool) $this->meet_authorized);
     }
 
     public function hasMeetReadScope(): bool
     {
-        return $this->hasScope(self::SCOPE_MEET_SPACE_READONLY) || (bool) $this->meet_authorized;
+        return $this->hasScope(self::SCOPE_MEET_SPACE_READONLY)
+            || $this->hasScope(self::SCOPE_MEET_SPACE_CREATED)
+            || ($this->granted_scopes_list === [] && (bool) $this->meet_authorized);
+    }
+
+    public function hasCalendarVerified(): bool
+    {
+        return $this->calendar_test_status === 'verified' && $this->hasCalendarScope();
+    }
+
+    public function hasMeetVerified(): bool
+    {
+        return $this->meet_test_status === 'verified' && $this->hasMeetScopes();
+    }
+
+    /**
+     * True ONLY when all required Calendar + Meet scopes are present AND live API checks for both succeeded.
+     */
+    public function isFullyVerified(): bool
+    {
+        return $this->sync_status === 'connected'
+            && !$this->reauthorization_required
+            && !empty($this->refresh_token)
+            && $this->hasCalendarVerified()
+            && $this->hasMeetVerified();
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    public function getMissingRequiredScopesAttribute(): array
+    {
+        $required = [
+            self::SCOPE_CALENDAR_EVENTS,
+            self::SCOPE_MEET_SPACE_CREATED,
+            self::SCOPE_MEET_SPACE_READONLY,
+        ];
+
+        $granted = $this->granted_scopes_list;
+        return array_values(array_filter($required, fn(string $s) => !in_array($s, $granted, true)));
     }
 
     public function isUsableForOnlineMeetings(): bool
