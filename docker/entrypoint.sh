@@ -10,7 +10,8 @@ sed -ri "s/<VirtualHost \*:[0-9]+>/<VirtualHost *:${PORT}>/g" /etc/apache2/sites
 
 # 2. Ensure storage directories exist & are writable (important when Render Persistent Disk is mounted on /var/www/html/storage)
 mkdir -p \
-    storage/app/private \
+    storage/app/private/deal_receipts \
+    storage/app/private/whatsapp_media \
     storage/app/public \
     storage/framework/cache/data \
     storage/framework/sessions \
@@ -42,7 +43,7 @@ php artisan config:cache
 php artisan route:cache
 php artisan view:cache
 
-# 6. Run idempotent database migrations (and optional initial seeding) when enabled
+# 6. Run idempotent database migrations (and optional initial / demo seeding) when enabled
 if [ "${RUN_MIGRATIONS:-true}" = "true" ]; then
     echo "Running database migrations..."
     php artisan migrate --force --no-interaction
@@ -53,7 +54,16 @@ if [ "${RUN_SEEDER:-false}" = "true" ]; then
     php artisan db:seed --force --no-interaction
 fi
 
-# 7. Optional embedded queue worker & scheduler (ideal for single-service Render deployment)
+if [ "${RUN_DEMO_SEEDER:-false}" = "true" ]; then
+    echo "Running idempotent DayShiftDemoSeeder..."
+    php artisan db:seed --class=DayShiftDemoSeeder --force --no-interaction
+fi
+
+# 7. Ensure Apache (www-data) owns all files written during cache/migration/seeding steps
+chown -R www-data:www-data storage bootstrap/cache
+chmod -R ug+rwx storage bootstrap/cache
+
+# 8. Optional embedded queue worker & scheduler (ideal for single-service Render deployment)
 # Set RUN_EMBEDDED_WORKER=false if running dedicated Render Background Worker & Cron Job services.
 if [ "${RUN_EMBEDDED_WORKER:-true}" = "true" ]; then
     echo "Starting embedded Laravel queue worker & scheduler..."

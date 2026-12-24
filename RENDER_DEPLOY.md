@@ -1,65 +1,69 @@
-# Deploying Sales CRM to Render
+# Deploying SalesCRM ArtxPro (Day-Shift Edition) to Render
 
-This repository is pre-configured for **1-click Render deployment** using Docker (`Dockerfile`) and a Render Blueprint (`render.yaml`).
-
-## Option 1 — Blueprint Deploy (Recommended, 1-Click)
-
-1. Push your latest code to GitHub (`01aymenkhan-hub/Sales-CRM`).
-2. In the **Render Dashboard**, click **New + -> Blueprint**.
-3. Select the `Sales-CRM` repository. Render automatically detects `render.yaml` and creates:
-   - **`sales-crm-db`** — Managed PostgreSQL database
-   - **`sales-crm`** — Docker Web Service (PHP 8.3 + Apache + Vite production build + embedded queue worker & scheduler)
-4. When prompted for secret environment variables during Blueprint creation:
-   - **`APP_KEY`** (Required): Generate locally with `php artisan key:generate --show` (starts with `base64:...`) and paste it.
-   - **`APP_URL`** (Optional): Leave blank on first deploy (automatically defaults to `RENDER_EXTERNAL_URL`), or set to `https://<your-service>.onrender.com`.
-   - **Optional Integrations:** Paste `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`, `CLICKUP_CLIENT_ID` / `CLICKUP_CLIENT_SECRET`, `ZOOM_*`, and `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` (`php artisan notifications:generate-vapid-keys`) whenever you want them active.
-5. Click **Apply** and wait for the Docker build and `/up` health check to turn green.
-
-> **Important Security Step After First Login:**
-> `RUN_SEEDER=true` creates the initial roles, pipeline stages, settings, achievements, and starter accounts (`admin@crm.test`, `booker@crm.test`, `closer@crm.test` with password `Password123!`). Immediately change those passwords after signing in, then set `RUN_SEEDER=false` in Render Environment Variables.
+This repository (`01aymenkhan-hub/Sales-CRM-Artxpro`) is pre-configured for **1-click Render Blueprint deployment** using Docker (`Dockerfile`) and `render.yaml`, with **Auto-Deploy enabled on the `main` branch** (every GitHub push automatically rebuilds and updates your live Render site).
 
 ---
 
-## Option 2 — Using an External MySQL Database Instead of Render PostgreSQL
+## Step 1 — 1-Click Blueprint Deploy on Render (Recommended)
 
-If you already host MySQL externally (e.g., Aiven, Railway, TiDB Cloud, PlanetScale, or DigitalOcean):
-
-1. In Render Web Service -> **Environment**, update:
-   - `DB_CONNECTION=mysql`
-   - Set either `DB_URL=mysql://user:password@host:3306/sales_crm` **OR** individual `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD`.
-   - Remove `DB_SSLMODE` (only used for PostgreSQL). If your MySQL host requires TLS CA verification, set `MYSQL_ATTR_SSL_CA=/etc/ssl/certs/ca-certificates.crt`.
-2. Redeploy — `entrypoint.sh` automatically runs `php artisan migrate --force`.
+1. Open your **Render Dashboard** → click **New +** → **Blueprint**.
+2. Connect / select the GitHub repository **`01aymenkhan-hub/Sales-CRM-Artxpro`** (branch: `main`).
+3. Render automatically reads `render.yaml` and creates two completely isolated resources:
+   - **`salescrm-artxpro-db`** — Managed PostgreSQL database (`salescrm_artxpro`)
+   - **`salescrm-artxpro`** — Docker Web Service (PHP 8.3 + Apache + Vite production build + embedded queue worker & scheduler)
+4. Enter the required **`APP_KEY`** when prompted:
+   - Generate locally with `php artisan key:generate --show` (format: `base64:...`) and paste it.
+   - All optional integration keys (`GOOGLE_CLIENT_ID`, `ZOOM_*`, `SLACK_WEBHOOK_URL`, `GOOGLE_MAPS_API_KEY`, `WHATSAPP_*`) can be left blank now and added later via Render Environment or inside **Sales Head → Integrations**.
+5. Click **Apply** and wait for the Docker build & `/up` health check to turn **Live**.
 
 ---
 
-## Updating OAuth Redirect URIs for Production
+## Step 2 — Continuous Auto-Deploy (GitHub → Render)
 
-Once Render assigns your live HTTPS URL (for example `https://sales-crm.onrender.com`), register these exact Redirect URIs in your developer consoles:
+Because `branch: main` and `autoDeploy: true` are set in `render.yaml`:
+- Every time you commit and push changes to `main` on `01aymenkhan-hub/Sales-CRM-Artxpro`, Render **automatically pulls, rebuilds the Docker image, runs any new migrations (`RUN_MIGRATIONS=true`), and deploys zero-touch**.
 
-- **Google Cloud Console (Google Calendar OAuth):**
+---
+
+## Step 3 — Starter Logins & Removing Demo Data Later
+
+On first boot, `RUN_SEEDER=true` creates the 2 Day-Shift profiles and starter accounts (password: `Password123!`):
+- **Sales Head:** `head@artxpro.com`
+- **Sales Person 1:** `sales@artxpro.com`
+- **Sales Person 2:** `ayesha@artxpro.com`
+
+`RUN_DEMO_SEEDER=true` also loads the showcase demo dataset idempotently (safe across redeploys — will never duplicate records).
+
+### When ready to switch from Demo Data to Real Production Data:
+1. In Render Web Service → **Environment**, set **`RUN_DEMO_SEEDER=false`** (and change the default user passwords after signing in).
+2. In Render Web Service → **Shell**, run:
+   ```bash
+   php artisan migrate:fresh --seed --force
+   ```
+3. Optionally set **`RUN_SEEDER=false`** afterwards so starter users aren't re-created if you rename/delete them.
+
+---
+
+## Step 4 — Production Webhook & OAuth URLs
+
+Once Render assigns your live HTTPS URL (e.g. `https://salescrm-artxpro.onrender.com`), configure these endpoints whenever you connect each integration:
+
+- **Google Calendar OAuth Redirect URI:**
   `https://<your-render-domain>/integrations/google/callback`
-- **ClickUp App Settings (ClickUp OAuth 2.0):**
-  `https://<your-render-domain>/integrations/clickup/callback`
-
-> You do **not** need to set `GOOGLE_REDIRECT_URI` or `CLICKUP_REDIRECT_URI` manually unless you use a custom domain — they automatically derive from `APP_URL` / `RENDER_EXTERNAL_URL`.
-
----
-
-## Persistent File Uploads (Documents & User Avatars)
-
-Render's free tier filesystem is ephemeral (uploaded documents/avatars reset on redeploy). For production file persistence:
-
-1. Upgrade the Web Service to a paid Render plan (Starter or above).
-2. Add a **Render Persistent Disk** mounted at:
-   `/var/www/html/storage` (e.g., 10 GB).
-3. `docker/entrypoint.sh` automatically recreates required `storage/*` subdirectories and permissions on boot.
+- **Official Meta WhatsApp Cloud API Webhook:**
+  `https://<your-render-domain>/webhooks/whatsapp`
+- **Meta Facebook / Instagram Lead Ads Webhook:**
+  `https://<your-render-domain>/webhooks/leads/meta`
+- **Google Ads Lead Form Webhook:**
+  `https://<your-render-domain>/webhooks/leads/google`
+- **Generic Website / Zapier Lead Webhook:**
+  `https://<your-render-domain>/webhooks/leads/generic`
 
 ---
 
-## Scaling Queue Workers & Scheduler (Optional)
+## Persistent File Storage (Payment Receipts, Documents & WhatsApp Media)
 
-By default, `RUN_EMBEDDED_WORKER=true` runs Laravel's queue worker and 10-minute CRM scheduler inside the Web Service so Web Push notifications, ClickUp syncs, and meeting reminders work on a single service.
-
-When scaling to multiple web instances, set `RUN_EMBEDDED_WORKER=false` on the Web Service and add two Render services using the same Docker image:
-- **Background Worker Start Command:** `php artisan queue:work --sleep=3 --tries=3 --timeout=90`
-- **Cron Job (`*/10 * * * *`) Command:** `php artisan crm:process-schedules`
+Render's free plan uses an ephemeral filesystem (uploaded files reset on redeploy). For production file persistence:
+1. Upgrade `salescrm-artxpro` to a paid Render plan (Starter or above).
+2. Add a **Render Persistent Disk** mounted at `/var/www/html/storage`.
+3. `docker/entrypoint.sh` automatically initializes all required `storage/*` subdirectories and `www-data` permissions on boot.

@@ -1,23 +1,25 @@
-# Render Infrastructure-as-Code Blueprint for Sales CRM (Laravel 12 + Vite + PostgreSQL/MySQL)
-# Deploy via Render Dashboard -> New + -> Blueprint -> Connect 01aymenkhan-hub/Sales-CRM
+# Render Infrastructure-as-Code Blueprint for SalesCRM ArtxPro (Day-Shift Edition)
+# Deploy via Render Dashboard -> New + -> Blueprint -> Connect 01aymenkhan-hub/Sales-CRM-Artxpro
+# Auto-Deploy is enabled on the `main` branch: every GitHub push automatically builds & deploys!
 
 databases:
-  - name: sales-crm-db
-    databaseName: sales_crm
-    user: sales_crm_user
+  - name: salescrm-artxpro-db
+    databaseName: salescrm_artxpro
+    user: salescrm_artxpro_user
     plan: free
 
 services:
   - type: web
-    name: sales-crm
+    name: salescrm-artxpro
     runtime: docker
     dockerfilePath: ./Dockerfile
+    branch: main
     plan: free
     healthCheckPath: /up
     autoDeploy: true
     envVars:
       - key: APP_NAME
-        value: "Sales CRM"
+        value: "SalesCRM ArtxPro"
       - key: APP_ENV
         value: production
       - key: APP_DEBUG
@@ -35,13 +37,13 @@ services:
       - key: LOG_LEVEL
         value: warning
 
-      # Managed Render PostgreSQL (auto-wired from sales-crm-db above)
-      # To use external MySQL instead, switch DB_CONNECTION to mysql and set DB_URL / DB_HOST / DB_PORT / DB_DATABASE / DB_USERNAME / DB_PASSWORD
+      # Managed Render PostgreSQL (auto-wired from salescrm-artxpro-db above)
+      # Completely isolated from any other Sales CRM database on Render
       - key: DB_CONNECTION
         value: pgsql
       - key: DB_URL
         fromDatabase:
-          name: sales-crm-db
+          name: salescrm-artxpro-db
           property: connectionString
       - key: DB_SSLMODE
         value: require
@@ -62,25 +64,33 @@ services:
       - key: FILESYSTEM_DISK
         value: local
 
-      # Startup automation
+      # Startup automation (idempotent on every redeploy)
       - key: RUN_MIGRATIONS
         value: "true"
-      # Seeds Roles, Pipeline Stages, System Settings, Achievements & default Admin/Booker/Closer once (idempotent)
-      # Change to "false" after first deploy and update default passwords immediately!
+      # Seeds 2 Day-Shift Roles (Sales Head & Sales Person), Services Catalog, Pipeline Stages, Settings & starter accounts once
       - key: RUN_SEEDER
         value: "true"
-      # Runs queue worker & scheduler inside the web service (set "false" if using dedicated Render Worker/Cron services)
+      # Optional demo showcase dataset (idempotent — safe on redeploys; set to "false" once ready for real data)
+      - key: RUN_DEMO_SEEDER
+        value: "true"
+      # Runs queue worker & 1-minute scheduler (6:30 PM PKT EOD reports + meeting reminders) inside the web service
       - key: RUN_EMBEDDED_WORKER
         value: "true"
 
-      # Mail (configure your SMTP provider when ready)
+      # Mail (switch to smtp + set MAIL_HOST/PORT/USERNAME/PASSWORD when ready to send real emails)
       - key: MAIL_MAILER
         value: log
+      - key: MAIL_FROM_ADDRESS
+        value: "noreply@artxpro.com"
+      - key: MAIL_FROM_NAME
+        value: "SalesCRM ArtxPro"
 
-      # Optional Third-Party Integrations (fill in Render Dashboard -> Environment)
+      # Optional Day-Shift Integrations (configure here or directly inside Sales Head -> Integrations UI)
       - key: GOOGLE_CLIENT_ID
         sync: false
       - key: GOOGLE_CLIENT_SECRET
+        sync: false
+      - key: GOOGLE_MAPS_API_KEY
         sync: false
       - key: ZOOM_ACCOUNT_ID
         sync: false
@@ -88,16 +98,30 @@ services:
         sync: false
       - key: ZOOM_CLIENT_SECRET
         sync: false
-      - key: CLICKUP_CLIENT_ID
+      - key: SLACK_WEBHOOK_URL
         sync: false
-      - key: CLICKUP_CLIENT_SECRET
+      - key: SLACK_CHANNEL_NAME
+        value: "#sales-day-shift"
+
+      # Official Meta WhatsApp Cloud API (runs cleanly in Sandbox Mode until Meta Business credentials are added)
+      - key: WHATSAPP_MODE
+        value: sandbox
+      - key: WHATSAPP_VERIFY_TOKEN
+        value: "salescrm_artxpro_wa_verify"
+      - key: WHATSAPP_APP_SECRET
         sync: false
-      - key: CLICKUP_WEBHOOK_SECRET
+
+      # Paid Ads Lead Webhooks (Meta Facebook/Instagram & Google Ads)
+      - key: META_ADS_VERIFY_TOKEN
+        value: "salescrm_artxpro_meta_verify"
+      - key: META_ADS_APP_SECRET
+        sync: false
+      - key: GOOGLE_ADS_WEBHOOK_KEY
         sync: false
 
       # Optional Browser Web Push VAPID Keys (`php artisan notifications:generate-vapid-keys`)
       - key: VAPID_SUBJECT
-        value: "mailto:admin@crm.test"
+        value: "mailto:head@artxpro.com"
       - key: VAPID_PUBLIC_KEY
         sync: false
       - key: VAPID_PRIVATE_KEY

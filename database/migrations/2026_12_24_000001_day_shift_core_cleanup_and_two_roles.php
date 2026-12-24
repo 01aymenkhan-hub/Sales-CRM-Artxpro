@@ -24,24 +24,35 @@ return new class extends Migration
         Schema::dropIfExists('clickup_user_mappings');
         Schema::dropIfExists('clickup_connections');
 
-        // 3. Drop Meeting Qualification Review columns safely
+        // 3. Drop Meeting Qualification Review columns safely (PostgreSQL, MySQL & SQLite safe)
         if (Schema::hasTable('meetings')) {
-            Schema::table('meetings', function (Blueprint $table) {
+            $driver = DB::getDriverName();
+
+            if ($driver === 'pgsql') {
+                foreach (['qualification_reviewed_by', 'disqualification_requested_by', 'qualification_admin_by'] as $fkCol) {
+                    DB::statement("ALTER TABLE meetings DROP CONSTRAINT IF EXISTS meetings_{$fkCol}_foreign");
+                }
+                DB::statement('DROP INDEX IF EXISTS meetings_qualification_status_index');
+            } else {
                 foreach (['qualification_reviewed_by', 'disqualification_requested_by', 'qualification_admin_by'] as $fkCol) {
                     if (Schema::hasColumn('meetings', $fkCol)) {
                         try {
-                            $table->dropForeign([$fkCol]);
+                            Schema::table('meetings', function (Blueprint $table) use ($fkCol) {
+                                $table->dropForeign([$fkCol]);
+                            });
                         } catch (\Throwable $e) {
                         }
                     }
                 }
                 if (Schema::hasColumn('meetings', 'qualification_status')) {
                     try {
-                        $table->dropIndex(['qualification_status']);
+                        Schema::table('meetings', function (Blueprint $table) {
+                            $table->dropIndex(['qualification_status']);
+                        });
                     } catch (\Throwable $e) {
                     }
                 }
-            });
+            }
 
             $qualCols = [
                 'qualification_status',
