@@ -2,7 +2,7 @@
 
 @section('title', 'Book Follow-up Meeting — ' . $lead->business_name)
 @section('header_title', 'Book Follow-up Meeting — ' . $lead->business_name)
-@section('header_subtitle', 'Online Google Meet or Physical Google Maps meeting · Sales Head mandatory')
+@section('header_subtitle', 'Schedule an online Google Meet or in-person follow-up')
 
 @section('content')
 <div class="max-w-3xl mx-auto">

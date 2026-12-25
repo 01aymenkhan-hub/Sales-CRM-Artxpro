@@ -1,8 +1,8 @@
 @extends('layouts.app')
 
 @section('title', 'Meetings (Online & Physical)')
-@section('header_title', 'Meetings — Online (Google Meet) & Physical')
-@section('header_subtitle', 'All meetings include Sales Head · Track Google Meet links, locations, invitees & outcomes')
+@section('header_title', 'Meetings')
+@section('header_subtitle', 'Online Google Meet & Physical meetings')
 
 @section('content')
 <div class="space-y-6">

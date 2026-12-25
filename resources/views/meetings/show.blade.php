@@ -190,7 +190,6 @@
                 </div>
 
                 @php
-                    $isLogMailer = config('mail.default') === 'log';
                     $calendarSynced = $meeting->google_sync_status === 'synced';
                 @endphp
 
@@ -249,14 +248,8 @@
                                 <input type="text" name="invitee_name" value="{{ old('invitee_name') }}" placeholder="Name (Optional)" class="crm-input text-xs">
                                 <input type="text" name="invitee_role" value="{{ old('invitee_role') }}" placeholder="Role (Developer / Mkt)" class="crm-input text-xs">
                             </div>
-                            <button type="submit" class="btn-primary text-xs py-1.5 px-3.5 w-full cursor-pointer">Send Meeting Invite</button>
+                            <button type="submit" class="btn-primary text-xs py-1.5 px-3.5 w-full cursor-pointer">Send Invite</button>
                         </form>
-                    @endif
-
-                    @if($isLogMailer && $meeting->invitees->isNotEmpty())
-                        <div class="p-2 rounded-lg bg-amber-500/10 border border-amber-500/25 text-[10.5px] text-amber-800 dark:text-amber-200">
-                            {{ $calendarSynced ? 'Google Calendar invitation sent automatically via Google. Configure SMTP (MAIL_MAILER=smtp) in server environment to also send custom CRM HTML emails.' : 'Custom CRM email delivery requires SMTP (MAIL_MAILER=smtp) in server environment variables.' }}
-                        </div>
                     @endif
                 </div>
             </div>
@@ -306,162 +299,103 @@
         <!-- Right: Verified Google Meet Session & Participants + Future-Ready Recording/Transcription + Attendance & Outcome -->
         <div class="lg:col-span-7 space-y-5">
             @if($meeting->isGoogleMeet())
-                <!-- Verified Google Meet Session & Participant Activity -->
-                <div class="crm-card p-5 space-y-4">
+                <!-- Compact Google Meet Session, Participants & Recording Panel -->
+                <div class="crm-card p-5 space-y-3.5">
                     <div class="flex flex-wrap items-center justify-between gap-2">
-                        <div>
-                            <h3 class="font-display font-bold text-base flex items-center gap-2" style="color: var(--text-primary);">
-                                <i data-lucide="users-round" class="w-4 h-4 text-[#365CF5]"></i> Google Meet Session &amp; Participants
-                            </h3>
-                            <p class="text-xs" style="color: var(--text-muted);">Verified session timing and participant join/leave data retrieved via Google Meet API.</p>
-                        </div>
+                        <h3 class="font-display font-bold text-sm flex items-center gap-2" style="color: var(--text-primary);">
+                            <i data-lucide="users-round" class="w-4 h-4 text-[#365CF5]"></i> Google Meet Activity &amp; Recordings
+                        </h3>
                         @if($meeting->google_meet_url)
                             <form method="POST" action="{{ route('meetings.sync_meet', $meeting->id) }}">
                                 @csrf
-                                <button type="submit" class="btn-secondary text-xs py-1.5 px-3 cursor-pointer">
-                                    <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i> Sync Meet Data
+                                <button type="submit" class="btn-secondary text-xs py-1 px-2.5 cursor-pointer">
+                                    <i data-lucide="refresh-cw" class="w-3 h-3"></i> Sync Meet
                                 </button>
                             </form>
                         @endif
                     </div>
 
-                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-                        <div class="p-3 rounded-xl crm-subtle border crm-border">
-                            <div class="text-[10px] font-bold uppercase" style="color: var(--text-muted);">Actual Duration</div>
-                            <div class="font-display font-bold text-sm mt-0.5" style="color: var(--text-primary);">
-                                {{ $meeting->actual_duration_minutes ? $meeting->actual_duration_minutes . ' min' : 'Not recorded yet' }}
+                    @if($meeting->actual_duration_minutes || $meeting->participants->isNotEmpty())
+                        <div class="grid grid-cols-3 gap-2.5 text-xs">
+                            <div class="p-2.5 rounded-xl crm-subtle border crm-border">
+                                <div class="text-[10px] font-bold uppercase" style="color: var(--text-muted);">Duration</div>
+                                <div class="font-bold mt-0.5">{{ $meeting->actual_duration_minutes ? $meeting->actual_duration_minutes . ' min' : '—' }}</div>
+                            </div>
+                            <div class="p-2.5 rounded-xl crm-subtle border crm-border">
+                                <div class="text-[10px] font-bold uppercase" style="color: var(--text-muted);">Session</div>
+                                <div class="font-semibold mt-0.5">
+                                    @if($meeting->actual_started_at)
+                                        {{ $meeting->actual_started_at->copy()->timezone('Asia/Karachi')->format('h:i A') }} – {{ $meeting->actual_ended_at ? $meeting->actual_ended_at->copy()->timezone('Asia/Karachi')->format('h:i A') : 'Live' }}
+                                    @else
+                                        —
+                                    @endif
+                                </div>
+                            </div>
+                            <div class="p-2.5 rounded-xl crm-subtle border crm-border">
+                                <div class="text-[10px] font-bold uppercase" style="color: var(--text-muted);">Participants</div>
+                                <div class="font-bold mt-0.5">{{ $meeting->participants->count() }}</div>
                             </div>
                         </div>
-                        <div class="p-3 rounded-xl crm-subtle border crm-border">
-                            <div class="text-[10px] font-bold uppercase" style="color: var(--text-muted);">Actual Start / End</div>
-                            <div class="font-semibold mt-0.5" style="color: var(--text-primary);">
-                                @if($meeting->actual_started_at)
-                                    {{ $meeting->actual_started_at->copy()->timezone('Asia/Karachi')->format('h:i A') }}
-                                    –
-                                    {{ $meeting->actual_ended_at ? $meeting->actual_ended_at->copy()->timezone('Asia/Karachi')->format('h:i A') : 'In Progress' }}
-                                @else
-                                    —
-                                @endif
-                            </div>
-                        </div>
-                        <div class="p-3 rounded-xl crm-subtle border crm-border">
-                            <div class="text-[10px] font-bold uppercase" style="color: var(--text-muted);">Verified Participants</div>
-                            <div class="font-display font-bold text-sm mt-0.5" style="color: var(--text-primary);">
-                                {{ $meeting->participants->count() }}
-                            </div>
-                        </div>
-                    </div>
 
-                    @if($meeting->participants->isNotEmpty())
-                        <div class="overflow-x-auto border crm-border rounded-xl">
-                            <table class="crm-table text-xs">
-                                <thead>
-                                    <tr>
-                                        <th>Participant</th>
-                                        <th>Type</th>
-                                        <th>Joined (PKT)</th>
-                                        <th>Left (PKT)</th>
-                                        <th class="text-right">Duration</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    @foreach($meeting->participants as $p)
+                        @if($meeting->participants->isNotEmpty())
+                            <div class="overflow-x-auto border crm-border rounded-xl">
+                                <table class="crm-table text-xs">
+                                    <thead>
                                         <tr>
-                                            <td class="font-semibold">{{ $p->display_name ?: ($p->email ?: 'Participant') }}</td>
-                                            <td><span class="crm-badge badge-slate text-[10px]">{{ ucwords(str_replace('_', ' ', $p->participant_type)) }}</span></td>
-                                            <td>{{ $p->joined_at ? $p->joined_at->copy()->timezone('Asia/Karachi')->format('h:i:s A') : '—' }}</td>
-                                            <td>{{ $p->left_at ? $p->left_at->copy()->timezone('Asia/Karachi')->format('h:i:s A') : '—' }}</td>
-                                            <td class="text-right font-semibold">{{ $p->formatted_duration }}</td>
+                                            <th>Participant</th>
+                                            <th>Joined</th>
+                                            <th>Left</th>
+                                            <th class="text-right">Duration</th>
                                         </tr>
-                                    @endforeach
-                                </tbody>
-                            </table>
-                        </div>
-                    @else
-                        <div class="p-3 rounded-xl crm-subtle border crm-border text-xs" style="color: var(--text-muted);">
-                            {{ $meeting->meet_metadata_note ?: 'No Google Meet participant records synced yet. Meetings are never marked attended solely because their scheduled end time has passed.' }}
-                        </div>
+                                    </thead>
+                                    <tbody>
+                                        @foreach($meeting->participants as $p)
+                                            <tr>
+                                                <td class="font-semibold">{{ $p->display_name ?: ($p->email ?: 'Participant') }}</td>
+                                                <td>{{ $p->joined_at ? $p->joined_at->copy()->timezone('Asia/Karachi')->format('h:i A') : '—' }}</td>
+                                                <td>{{ $p->left_at ? $p->left_at->copy()->timezone('Asia/Karachi')->format('h:i A') : '—' }}</td>
+                                                <td class="text-right font-semibold">{{ $p->formatted_duration }}</td>
+                                            </tr>
+                                        @endforeach
+                                    </tbody>
+                                </table>
+                            </div>
+                        @endif
                     @endif
-                </div>
-
-                <!-- Future-Ready Recording & Transcription Architecture Panel -->
-                <div class="crm-card p-5 space-y-4">
-                    <div class="flex flex-wrap items-center justify-between gap-2">
-                        <div>
-                            <h3 class="font-display font-bold text-base flex items-center gap-2" style="color: var(--text-primary);">
-                                <i data-lucide="disc-2" class="w-4 h-4 text-purple-500"></i> Meeting Recordings &amp; Transcripts
-                            </h3>
-                            <p class="text-xs" style="color: var(--text-muted);">Future-ready architecture for Google Workspace playback, downloads &amp; speaker-identified transcripts</p>
-                        </div>
-                        <form method="POST" action="{{ route('meetings.recording_consent', $meeting->id) }}" class="flex items-center gap-2">
-                            @csrf
-                            <input type="hidden" name="recording_consent_required" value="{{ $artifactsVm['consent_required'] ? '0' : '1' }}">
-                            <button type="submit" class="crm-badge {{ $artifactsVm['consent_required'] ? 'badge-emerald' : 'badge-slate' }} cursor-pointer text-[10px]" title="Toggle participant recording consent policy">
-                                <i data-lucide="shield-check" class="w-3 h-3"></i>
-                                Consent Policy: {{ $artifactsVm['consent_required'] ? 'Required' : 'Optional' }}
-                            </button>
-                        </form>
-                    </div>
 
                     @if(!$artifactsVm['has_recordings'] && !$artifactsVm['has_transcripts'])
-                        <div class="p-4 rounded-xl border border-dashed crm-border crm-subtle flex items-start gap-3">
-                            <span class="w-9 h-9 rounded-xl bg-amber-500/15 text-amber-600 dark:text-amber-400 flex items-center justify-center flex-shrink-0">
-                                <i data-lucide="lock" class="w-4 h-4"></i>
-                            </span>
-                            <div class="space-y-1 text-xs">
-                                <div class="font-bold" style="color: var(--text-primary);">
-                                    {{ $artifactsVm['unsupported_message'] }}
-                                </div>
-                                <p style="color: var(--text-muted);">
-                                    Standard free Gmail accounts do not support native Google Meet cloud recording or transcription. When upgraded to an eligible Google Workspace plan, recordings (playback &amp; download) and timestamped speaker transcripts will appear here automatically.
-                                </p>
-                            </div>
+                        <div class="p-3 rounded-xl border border-dashed crm-border crm-subtle flex items-center gap-2.5 text-xs" style="color: var(--text-muted);">
+                            <i data-lucide="lock" class="w-4 h-4 text-amber-500 flex-shrink-0"></i>
+                            <span>{{ $artifactsVm['unsupported_message'] }}</span>
                         </div>
                     @else
-                        <!-- Future Workspace Recordings -->
                         @if($artifactsVm['has_recordings'])
                             <div class="space-y-2">
-                                <div class="text-xs font-bold uppercase tracking-wider" style="color: var(--text-muted);">Recordings</div>
                                 @foreach($artifactsVm['recordings'] as $rec)
                                     <div class="p-3 rounded-xl border crm-border flex flex-wrap items-center justify-between gap-2 text-xs">
-                                        <div>
-                                            <div class="font-bold" style="color: var(--text-primary);">{{ $rec->title ?: 'Meeting Recording' }}</div>
-                                            <div style="color: var(--text-muted);">{{ $rec->started_at?->timezone('Asia/Karachi')->format('M d, Y h:i A') }} PKT</div>
-                                        </div>
+                                        <span class="font-bold" style="color: var(--text-primary);">{{ $rec->title ?: 'Meeting Recording' }}</span>
                                         <div class="flex items-center gap-2">
-                                            @if($rec->playback_url)
-                                                <a href="{{ $rec->playback_url }}" target="_blank" rel="noopener" class="btn-primary text-xs py-1.5 px-3">Play Recording</a>
-                                            @endif
-                                            @if($rec->download_url)
-                                                <a href="{{ $rec->download_url }}" target="_blank" rel="noopener" class="btn-secondary text-xs py-1.5 px-3">Download</a>
-                                            @endif
+                                            @if($rec->playback_url)<a href="{{ $rec->playback_url }}" target="_blank" rel="noopener" class="btn-primary text-xs py-1 px-3">Play</a>@endif
+                                            @if($rec->download_url)<a href="{{ $rec->download_url }}" target="_blank" rel="noopener" class="btn-secondary text-xs py-1 px-3">Download</a>@endif
                                         </div>
                                     </div>
                                 @endforeach
                             </div>
                         @endif
-
-                        <!-- Future Workspace Speaker-Identified Timestamped Transcripts -->
                         @if($artifactsVm['has_transcripts'])
                             <div class="space-y-2">
-                                <div class="text-xs font-bold uppercase tracking-wider" style="color: var(--text-muted);">Timestamped Transcripts</div>
                                 @foreach($artifactsVm['transcripts'] as $tr)
-                                    <div class="p-3 rounded-xl border crm-border space-y-2 text-xs">
+                                    <div class="p-3 rounded-xl border crm-border space-y-1.5 text-xs">
                                         <div class="flex items-center justify-between">
-                                            <span class="font-bold" style="color: var(--text-primary);">{{ $tr->title ?: 'Meeting Transcript' }}</span>
-                                            @if($tr->download_url)
-                                                <a href="{{ $tr->download_url }}" target="_blank" rel="noopener" class="text-[#365CF5] font-semibold hover:underline">Open Document ↗</a>
-                                            @endif
+                                            <span class="font-bold" style="color: var(--text-primary);">{{ $tr->title ?: 'Transcript' }}</span>
+                                            @if($tr->download_url)<a href="{{ $tr->download_url }}" target="_blank" rel="noopener" class="text-[#365CF5] font-semibold hover:underline">Open ↗</a>@endif
                                         </div>
                                         @if(!empty($tr->entries_json))
-                                            <div class="max-h-56 overflow-y-auto space-y-1.5 pt-1">
+                                            <div class="max-h-48 overflow-y-auto space-y-1 pt-1">
                                                 @foreach($tr->entries_json as $entry)
                                                     <div class="p-2 rounded-lg crm-subtle">
                                                         <span class="font-bold text-[#365CF5]">{{ $entry['speaker'] ?? 'Speaker' }}</span>
-                                                        @if(!empty($entry['start_time']))
-                                                            <span class="text-[10px] ml-1" style="color: var(--text-muted);">{{ \Carbon\Carbon::parse($entry['start_time'])->timezone('Asia/Karachi')->format('h:i:s A') }}</span>
-                                                        @endif
-                                                        <div class="mt-0.5" style="color: var(--text-secondary);">{{ $entry['text'] ?? '' }}</div>
+                                                        <span class="ml-1" style="color: var(--text-secondary);">{{ $entry['text'] ?? '' }}</span>
                                                     </div>
                                                 @endforeach
                                             </div>

@@ -2,7 +2,7 @@
 
 @section('title', 'Book Meeting (Online / Physical)')
 @section('header_title', 'Book Online or Physical Meeting')
-@section('header_subtitle', 'Sales Head is mandatory on every meeting · Invite developers/marketing via email · Auto-sends client confirmation')
+@section('header_subtitle', 'Schedule an online Google Meet or in-person meeting')
 
 @section('content')
 <div class="max-w-4xl mx-auto">
@@ -20,7 +20,7 @@
                             <div class="font-display font-bold text-sm flex items-center gap-1.5" style="color: var(--text-primary);">
                                 <i data-lucide="video" class="w-4 h-4 text-[#365CF5]"></i> Online Meeting (Google Meet)
                             </div>
-                            <p class="text-xs mt-0.5" style="color: var(--text-muted);">Auto-creates a unique Google Meet link via Google Calendar &amp; invites all attendees.</p>
+                            <p class="text-xs mt-0.5" style="color: var(--text-muted);">Generates a Google Meet link automatically.</p>
                         </div>
                     </label>
                     <label class="p-4 rounded-2xl border-2 cursor-pointer transition-all flex items-start gap-3" id="mode-card-physical">
@@ -29,33 +29,26 @@
                             <div class="font-display font-bold text-sm flex items-center gap-1.5" style="color: var(--text-primary);">
                                 <i data-lucide="map-pin" class="w-4 h-4 text-amber-500"></i> Physical Meeting (In-Person)
                             </div>
-                            <p class="text-xs mt-0.5" style="color: var(--text-muted);">Google Maps location + directions link + optional Floor / Department details.</p>
+                            <p class="text-xs mt-0.5" style="color: var(--text-muted);">Office address &amp; Google Maps directions.</p>
                         </div>
                     </label>
                 </div>
             </div>
 
-            <!-- Live Google Meet / Organizer Connection Readiness Banner -->
             @php
                 $anyGoogleConnected = ($myGoogleConnection && $myGoogleConnection->isUsableForOnlineMeetings())
                     || $salesHeads->contains(fn($h) => $h->calendarConnection?->isUsableForOnlineMeetings())
                     || $salesPersons->contains(fn($p) => $p->calendarConnection?->isUsableForOnlineMeetings());
             @endphp
-            <div id="google-meet-readiness-banner" class="p-3.5 rounded-xl border text-xs flex flex-wrap items-center justify-between gap-2 {{ $anyGoogleConnected ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-800 dark:text-emerald-200' : 'bg-amber-500/10 border-amber-500/30 text-amber-800 dark:text-amber-200' }}">
-                <div class="flex items-start gap-2">
-                    <i data-lucide="{{ $anyGoogleConnected ? 'check-circle-2' : 'alert-triangle' }}" class="w-4 h-4 mt-0.5 flex-shrink-0"></i>
-                    <div>
-                        @if($myGoogleConnection && $myGoogleConnection->isUsableForOnlineMeetings())
-                            <strong>Your Google Account is connected ({{ $myGoogleConnection->google_email }}).</strong> Online meetings will automatically create a Google Calendar event and Google Meet link.
-                        @elseif($anyGoogleConnected)
-                            <strong>Team Google Calendar fallback available.</strong> Connect your own Google Account in Integrations to organize Google Meet calls under your account.
-                        @else
-                            <strong>Google Account required for Online Google Meet calls.</strong> Connect your Google Account in Integrations to auto-generate Google Meet links &amp; Calendar invites.
-                        @endif
-                    </div>
+            @if(!$anyGoogleConnected)
+                <div id="google-meet-readiness-banner" class="p-3 rounded-xl border bg-amber-500/10 border-amber-500/30 text-xs text-amber-800 dark:text-amber-200 flex flex-wrap items-center justify-between gap-2">
+                    <span class="flex items-center gap-2">
+                        <i data-lucide="alert-triangle" class="w-4 h-4 flex-shrink-0"></i>
+                        Connect a Google Account in Integrations to create Online Google Meet links.
+                    </span>
+                    <a href="{{ route('integrations.index') }}" class="btn-secondary text-xs py-1 px-3 flex-shrink-0">Connect Google</a>
                 </div>
-                <a href="{{ route('integrations.index') }}" class="btn-secondary text-xs py-1 px-3 flex-shrink-0">Google Integrations</a>
-            </div>
+            @endif
 
             <!-- Lead & Title -->
             <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -147,8 +140,8 @@
             <div class="p-4 rounded-2xl border crm-border bg-slate-50/70 dark:bg-slate-900/40 space-y-4">
                 <div class="flex flex-wrap items-center justify-between gap-2">
                     <div>
-                        <h3 class="font-display font-bold text-sm" style="color: var(--text-primary);">Required Participants</h3>
-                        <p class="text-xs" style="color: var(--text-muted);">Sales Head is mandatory on every Online &amp; Physical meeting. Double-booking is blocked for both.</p>
+                        <h3 class="font-display font-bold text-sm" style="color: var(--text-primary);">Participants</h3>
+                        <p class="text-xs" style="color: var(--text-muted);">Sales Head is mandatory on every meeting.</p>
                     </div>
                     <button type="button" onclick="checkSlotAvailability()" class="btn-secondary text-xs py-1.5 px-3 cursor-pointer">
                         <i data-lucide="clock-check" class="w-3.5 h-3.5 text-[#365CF5]"></i> Verify Availability
@@ -192,8 +185,8 @@
             <div class="p-4 rounded-2xl border crm-border space-y-3">
                 <div class="flex flex-wrap items-center justify-between gap-2">
                     <div>
-                        <h3 class="font-display font-bold text-sm" style="color: var(--text-primary);">Invite Other Members (Developer, Marketing, Designer, etc.)</h3>
-                        <p class="text-xs" style="color: var(--text-muted);">Each invited member receives an email with meeting link/map, client details, and agenda.</p>
+                        <h3 class="font-display font-bold text-sm" style="color: var(--text-primary);">Invite Other Members</h3>
+                        <p class="text-xs" style="color: var(--text-muted);">Add developers, marketing, or other team members to receive invites.</p>
                     </div>
                     <button type="button" onclick="addInviteeRow()" class="btn-secondary text-xs py-1.5 px-3 cursor-pointer">
                         <i data-lucide="user-plus" class="w-3.5 h-3.5"></i> + Invite Member
