@@ -27,41 +27,41 @@
             </div>
         </div>
 
-        <form method="GET" action="{{ route('leads.index') }}" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5">
-            <input type="text" name="search" value="{{ request('search') }}" placeholder="Search company, lead name, phone, email..." class="crm-input text-xs lg:col-span-2">
+        <form method="GET" action="{{ route('leads.index') }}" class="flex flex-wrap items-center gap-2.5">
+            <input type="text" name="search" value="{{ request('search') }}" placeholder="Search company, lead name, phone, email..." class="crm-input text-xs flex-1 min-w-[210px] h-9 py-2">
 
-            <select name="source" class="crm-select text-xs">
+            <select name="source" class="crm-select text-xs !w-auto min-w-[130px] h-9 py-2">
                 <option value="">All Sources</option>
                 @foreach($sources as $src)
                     <option value="{{ $src }}" {{ request('source') === $src ? 'selected' : '' }}>{{ $src }}</option>
                 @endforeach
             </select>
 
-            <select name="status" class="crm-select text-xs">
+            <select name="status" class="crm-select text-xs !w-auto min-w-[130px] h-9 py-2">
                 <option value="">All Statuses</option>
                 @foreach(['new','contacted','meeting_scheduled','meeting_completed','interested','follow_up_required','proposal_sent','negotiation','closure_pending','deal_won','deal_lost','not_interested','dnc'] as $st)
                     <option value="{{ $st }}" {{ request('status') === $st ? 'selected' : '' }}>{{ ucwords(str_replace('_', ' ', $st)) }}</option>
                 @endforeach
             </select>
 
-            <select name="client_type" class="crm-select text-xs">
-                <option value="">New &amp; Existing Clients</option>
+            <select name="client_type" class="crm-select text-xs !w-auto min-w-[140px] h-9 py-2">
+                <option value="">New &amp; Existing</option>
                 <option value="new_client" {{ request('client_type') === 'new_client' ? 'selected' : '' }}>New Client</option>
                 <option value="existing_client" {{ request('client_type') === 'existing_client' ? 'selected' : '' }}>Existing Client Upsell</option>
             </select>
 
             @if(auth()->user()->isAdmin())
-                <select name="sales_person_id" class="crm-select text-xs">
+                <select name="sales_person_id" class="crm-select text-xs !w-auto min-w-[145px] h-9 py-2">
                     <option value="">All Sales Persons</option>
                     @foreach($salesPersons as $sp)
-                        <option value="{{ $sp->id }}" {{ (int) request('sales_person_id') === (int) $sp->id ? 'selected' : '' }}>{{ $sp->name }}</option>
+                        <option value="{{ $sp->id }}" {{ (int) request('sales_person_id') === (int) $sp->id ? 'selected' : '' }}>{{ $sp->clean_name }}</option>
                     @endforeach
                 </select>
             @endif
 
-            <div class="flex items-center gap-2 {{ auth()->user()->isAdmin() ? 'lg:col-span-6 justify-end' : '' }}">
-                <button type="submit" class="btn-primary text-xs py-2 px-4 cursor-pointer">Filter</button>
-                <a href="{{ route('leads.index') }}" class="btn-secondary text-xs py-2 px-3">Reset</a>
+            <div class="flex items-center gap-2 flex-shrink-0">
+                <button type="submit" class="btn-primary text-xs py-2 px-4 h-9 cursor-pointer">Filter</button>
+                <a href="{{ route('leads.index') }}" class="btn-secondary text-xs py-2 px-3 h-9">Reset</a>
             </div>
         </form>
     </div>

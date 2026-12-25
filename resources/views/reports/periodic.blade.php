@@ -2,15 +2,15 @@
 
 @section('title', 'Periodic Performance Reports')
 @section('header_title', 'Daily, Weekly & Monthly Performance Reports')
-@section('header_subtitle', auth()->user()->isAdmin() ? 'Automated individual Booker & Closer reports filtered by person and period (' . $reportingTz . ')' : 'Your automated individual daily, weekly, and monthly performance summaries (' . $reportingTz . ')')
+@section('header_subtitle', auth()->user()->isAdmin() ? 'Automated individual Sales Team reports filtered by person and period (' . $reportingTz . ')' : 'Your automated daily, weekly, and monthly performance summaries (' . $reportingTz . ')')
 
 @section('content')
 <div class="space-y-6 animate-fade-up">
     <!-- Filter & Generation Bar -->
-    <div class="crm-filter-panel p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <form method="GET" action="{{ route('reports.periodic') }}" class="flex flex-wrap items-center gap-2.5 flex-1">
+    <div class="crm-card p-4 flex flex-wrap items-center justify-between gap-3">
+        <form method="GET" action="{{ route('reports.periodic') }}" class="flex flex-wrap items-center gap-2 flex-1">
             @if(auth()->user()->isAdmin() && $teamMembers->isNotEmpty())
-                <select name="user_id" class="crm-select !w-auto text-xs py-2" aria-label="Filter by Person">
+                <select name="user_id" class="crm-select !w-auto text-xs py-2 h-9" aria-label="Filter by Person">
                     <option value="">All Team Members</option>
                     @foreach($teamMembers as $member)
                         @php
@@ -22,35 +22,29 @@
                         </option>
                     @endforeach
                 </select>
-
-                <select name="role" class="crm-select !w-auto text-xs py-2" aria-label="Filter by Role">
-                    <option value="">All Roles</option>
-                    <option value="booker" {{ request('role') === 'booker' ? 'selected' : '' }}>Bookers</option>
-                    <option value="closer" {{ request('role') === 'closer' ? 'selected' : '' }}>Closers</option>
-                </select>
             @endif
 
-            <select name="period_type" class="crm-select !w-auto text-xs py-2" aria-label="Filter by Period">
+            <select name="period_type" class="crm-select !w-auto text-xs py-2 h-9" aria-label="Filter by Period">
                 <option value="">All Periods</option>
                 <option value="daily" {{ request('period_type') === 'daily' ? 'selected' : '' }}>Daily</option>
                 <option value="weekly" {{ request('period_type') === 'weekly' ? 'selected' : '' }}>Weekly</option>
                 <option value="monthly" {{ request('period_type') === 'monthly' ? 'selected' : '' }}>Monthly</option>
             </select>
 
-            <button type="submit" class="btn-primary text-xs py-2">Filter</button>
+            <button type="submit" class="btn-primary text-xs py-2 px-4 h-9 cursor-pointer">Filter</button>
             @if(request()->anyFilled(['user_id', 'role', 'period_type']))
-                <a href="{{ route('reports.periodic') }}" class="btn-secondary text-xs py-2">Reset</a>
+                <a href="{{ route('reports.periodic') }}" class="btn-secondary text-xs py-2 px-3 h-9">Reset</a>
             @endif
         </form>
 
-        <div class="flex flex-wrap items-center gap-2">
-            <a href="{{ route('reports.index') }}" class="btn-secondary text-xs py-2">
-                <i data-lucide="bar-chart-3" class="w-4 h-4"></i> Overview Reports
+        <div class="flex flex-wrap items-center gap-2 flex-shrink-0">
+            <a href="{{ route('reports.index') }}" class="btn-secondary text-xs py-2 px-3 h-9">
+                <i data-lucide="bar-chart-3" class="w-3.5 h-3.5"></i> Overview Reports
             </a>
             @if(auth()->user()->isAdmin())
                 <form method="POST" action="{{ route('reports.periodic.generate') }}">
                     @csrf
-                    <button type="submit" class="btn-primary text-xs py-2">
+                    <button type="submit" class="btn-primary text-xs py-2 px-3.5 h-9 cursor-pointer">
                         <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i> Sync Completed Reports
                     </button>
                 </form>

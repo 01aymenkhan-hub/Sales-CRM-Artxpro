@@ -28,23 +28,23 @@
 
     <!-- Filters & Action -->
     <div class="crm-card p-4 flex flex-wrap items-center justify-between gap-3">
-        <form method="GET" action="{{ route('deals.index') }}" class="flex flex-wrap items-center gap-2.5">
-            <select name="status" class="crm-select text-xs w-auto">
+        <form method="GET" action="{{ route('deals.index') }}" class="flex flex-wrap items-center gap-2">
+            <select name="status" class="crm-select text-xs !w-auto h-9 py-2">
                 <option value="">All Statuses</option>
                 <option value="awaiting_payment_receipt" {{ request('status') === 'awaiting_payment_receipt' ? 'selected' : '' }}>Awaiting Payment Receipt</option>
                 <option value="won" {{ request('status') === 'won' ? 'selected' : '' }}>Deal Won</option>
                 <option value="admin_returned" {{ request('status') === 'admin_returned' ? 'selected' : '' }}>Returned for Revision</option>
             </select>
-            <select name="client_type" class="crm-select text-xs w-auto">
+            <select name="client_type" class="crm-select text-xs !w-auto h-9 py-2">
                 <option value="">New &amp; Existing Clients</option>
                 <option value="new_client" {{ request('client_type') === 'new_client' ? 'selected' : '' }}>New Client</option>
                 <option value="existing_client" {{ request('client_type') === 'existing_client' ? 'selected' : '' }}>Existing Client</option>
             </select>
-            <button type="submit" class="btn-primary text-xs py-2 px-4 cursor-pointer">Filter</button>
-            <a href="{{ route('deals.index') }}" class="btn-secondary text-xs py-2 px-3">Reset</a>
+            <button type="submit" class="btn-primary text-xs py-2 px-4 h-9 cursor-pointer">Filter</button>
+            <a href="{{ route('deals.index') }}" class="btn-secondary text-xs py-2 px-3 h-9">Reset</a>
         </form>
 
-        <a href="{{ route('deals.create') }}" class="btn-success text-xs py-2 px-4">
+        <a href="{{ route('deals.create') }}" class="btn-success text-xs py-2 px-4 h-9 flex-shrink-0">
             <i data-lucide="plus" class="w-4 h-4"></i> Submit Deal
         </a>
     </div>

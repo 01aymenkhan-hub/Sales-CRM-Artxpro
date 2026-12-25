@@ -16,25 +16,25 @@
 
     <!-- Filter Bar -->
     <div class="crm-card p-4 flex flex-wrap items-center justify-between gap-3">
-        <form method="GET" action="{{ route('meetings.index') }}" class="flex flex-wrap items-center gap-2.5 flex-1">
-            <input type="text" name="search" value="{{ request('search') }}" placeholder="Search company, location, client..." class="crm-input text-xs w-full sm:w-64">
-            <select name="meeting_mode" class="crm-select text-xs w-auto">
+        <form method="GET" action="{{ route('meetings.index') }}" class="flex flex-wrap items-center gap-2 flex-1">
+            <input type="text" name="search" value="{{ request('search') }}" placeholder="Search company, location, client..." class="crm-input text-xs flex-1 min-w-[200px] sm:max-w-xs h-9 py-2">
+            <select name="meeting_mode" class="crm-select text-xs !w-auto h-9 py-2">
                 <option value="">All Modes</option>
                 <option value="online" {{ request('meeting_mode') === 'online' ? 'selected' : '' }}>Online (Google Meet)</option>
                 <option value="physical" {{ request('meeting_mode') === 'physical' ? 'selected' : '' }}>Physical</option>
             </select>
-            <select name="status" class="crm-select text-xs w-auto">
+            <select name="status" class="crm-select text-xs !w-auto h-9 py-2">
                 <option value="">All Statuses</option>
                 <option value="confirmed" {{ request('status') === 'confirmed' ? 'selected' : '' }}>Confirmed</option>
                 <option value="completed" {{ request('status') === 'completed' ? 'selected' : '' }}>Completed</option>
                 <option value="rescheduled" {{ request('status') === 'rescheduled' ? 'selected' : '' }}>Rescheduled</option>
                 <option value="cancelled" {{ request('status') === 'cancelled' ? 'selected' : '' }}>Cancelled</option>
             </select>
-            <button type="submit" class="btn-primary text-xs py-2 px-4 cursor-pointer">Filter</button>
-            <a href="{{ route('meetings.index') }}" class="btn-secondary text-xs py-2 px-3">Reset</a>
+            <button type="submit" class="btn-primary text-xs py-2 px-4 h-9 cursor-pointer">Filter</button>
+            <a href="{{ route('meetings.index') }}" class="btn-secondary text-xs py-2 px-3 h-9">Reset</a>
         </form>
 
-        <a href="{{ route('meetings.create') }}" class="btn-primary text-xs py-2 px-4">
+        <a href="{{ route('meetings.create') }}" class="btn-primary text-xs py-2 px-4 h-9 flex-shrink-0">
             <i data-lucide="calendar-plus" class="w-4 h-4"></i> Book Meeting
         </a>
     </div>

@@ -7,12 +7,12 @@
 @section('content')
 <div class="space-y-6 animate-fade-up">
     <!-- Period & User Selector Bar -->
-    <div class="crm-filter-panel p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div class="flex flex-wrap items-center gap-2">
+    <div class="crm-card p-4 flex flex-wrap items-center justify-between gap-3">
+        <div class="flex flex-wrap items-center gap-1.5">
             @foreach(['current_week' => 'This Week', 'previous_week' => 'Last Week', 'current_month' => 'This Month', 'previous_month' => 'Last Month'] as $pKey => $pLabel)
                 <a href="{{ route('performance.index', ['period' => $pKey, 'user_id' => request('user_id')]) }}"
-                   class="px-3.5 py-1.5 rounded-xl text-xs font-semibold transition border {{ $report['period'] === $pKey ? 'bg-[#365CF5] text-white border-[#365CF5]' : 'crm-border' }}"
-                   style="{{ $report['period'] !== $pKey ? 'background-color: var(--bg-card); color: var(--text-secondary);' : '' }}">
+                   class="px-3 py-1.5 h-9 inline-flex items-center rounded-xl text-xs font-semibold transition border whitespace-nowrap {{ $report['period'] === $pKey ? 'bg-[#365CF5] text-white border-[#365CF5]' : 'crm-border hover:border-[#365CF5]/50' }}"
+                   style="{{ $report['period'] !== $pKey ? 'background-color: var(--bg-card-subtle); color: var(--text-secondary);' : '' }}">
                     {{ $pLabel }}
                 </a>
             @endforeach
@@ -21,17 +21,19 @@
         <form method="GET" action="{{ route('performance.index') }}" class="flex flex-wrap items-center gap-2">
             <input type="hidden" name="period" value="custom">
             @if(auth()->user()->isAdmin() && $teamUsers->isNotEmpty())
-                <select name="user_id" onchange="this.form.period.value='{{ $report['period'] }}'; this.form.submit();" class="crm-select !w-auto text-xs py-1.5">
+                <select name="user_id" onchange="this.form.period.value='{{ $report['period'] }}'; this.form.submit();" class="crm-select !w-auto text-xs py-2 h-9">
                     <option value="">Inspecting: {{ $targetUser->clean_name }}</option>
                     @foreach($teamUsers as $u)
                         <option value="{{ $u->id }}" {{ $targetUser->id === $u->id ? 'selected' : '' }}>{{ $u->clean_name }} · {{ $u->short_role_label }}</option>
                     @endforeach
                 </select>
             @endif
-            <input type="date" name="start_date" value="{{ $report['start']->toDateString() }}" class="crm-input !w-auto text-xs py-1.5">
-            <span class="text-xs" style="color: var(--text-muted);">to</span>
-            <input type="date" name="end_date" value="{{ $report['end']->toDateString() }}" class="crm-input !w-auto text-xs py-1.5">
-            <button type="submit" class="btn-primary text-xs py-1.5 px-3 cursor-pointer">Filter</button>
+            <div class="inline-flex items-center gap-1.5">
+                <input type="date" name="start_date" value="{{ $report['start']->toDateString() }}" class="crm-input !w-auto text-xs py-2 h-9">
+                <span class="text-xs" style="color: var(--text-muted);">to</span>
+                <input type="date" name="end_date" value="{{ $report['end']->toDateString() }}" class="crm-input !w-auto text-xs py-2 h-9">
+            </div>
+            <button type="submit" class="btn-primary text-xs py-2 px-3.5 h-9 cursor-pointer">Filter</button>
         </form>
     </div>
 

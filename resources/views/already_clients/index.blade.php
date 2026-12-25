@@ -16,9 +16,9 @@
             </div>
         </div>
 
-        <form method="GET" action="{{ route('already_clients.index') }}" class="flex items-center gap-2">
-            <input type="text" name="search" value="{{ request('search') }}" placeholder="Search company, client, phone..." class="crm-input text-xs w-60">
-            <button type="submit" class="btn-primary text-xs py-2 px-4 cursor-pointer">Search</button>
+        <form method="GET" action="{{ route('already_clients.index') }}" class="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+            <input type="text" name="search" value="{{ request('search') }}" placeholder="Search company, client, phone..." class="crm-input text-xs flex-1 sm:w-64 h-9 py-2">
+            <button type="submit" class="btn-primary text-xs py-2 px-4 h-9 cursor-pointer flex-shrink-0">Search</button>
         </form>
     </div>
 

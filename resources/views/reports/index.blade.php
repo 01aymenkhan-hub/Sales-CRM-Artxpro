@@ -6,35 +6,27 @@
 
 @section('content')
 <div class="space-y-6 animate-fade-up">
-    <!-- Date Filter & Export Toolbar -->
-    <div class="crm-filter-panel p-5 flex flex-col xl:flex-row xl:items-center justify-between gap-4">
-        <form method="GET" action="{{ route('reports.index') }}" class="flex flex-wrap items-center gap-2.5">
-            <div class="flex items-center gap-2">
-                <label class="text-xs font-semibold" style="color: var(--text-muted);">From</label>
-                <input type="date" name="start_date" value="{{ $startDate->toDateString() }}" class="crm-input !w-auto text-xs py-1.5">
-            </div>
-            <div class="flex items-center gap-2">
-                <label class="text-xs font-semibold" style="color: var(--text-muted);">To</label>
-                <input type="date" name="end_date" value="{{ $endDate->toDateString() }}" class="crm-input !w-auto text-xs py-1.5">
-            </div>
-            <button type="submit" class="btn-primary text-xs py-2 cursor-pointer">Apply Range</button>
-        </form>
+    <!-- Date Filter & Quick Actions Toolbar (Clean 2-Row Balanced Layout) -->
+    <div class="crm-card p-4 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+            <!-- Left: Single-Line Date Range Filter -->
+            <form method="GET" action="{{ route('reports.index') }}" class="flex flex-wrap items-center gap-2">
+                <div class="inline-flex items-center gap-1.5">
+                    <label class="text-xs font-semibold whitespace-nowrap" style="color: var(--text-muted);">From</label>
+                    <input type="date" name="start_date" value="{{ $startDate->toDateString() }}" class="crm-input !w-auto text-xs py-2 h-9">
+                </div>
+                <div class="inline-flex items-center gap-1.5">
+                    <label class="text-xs font-semibold whitespace-nowrap" style="color: var(--text-muted);">To</label>
+                    <input type="date" name="end_date" value="{{ $endDate->toDateString() }}" class="crm-input !w-auto text-xs py-2 h-9">
+                </div>
+                <button type="submit" class="btn-primary text-xs py-2 px-4 h-9 cursor-pointer whitespace-nowrap">Apply Range</button>
+            </form>
 
-        <div class="flex flex-wrap items-center gap-2">
-            <a href="{{ route('daily_reports.index') }}" class="btn-secondary text-xs py-2">
-                <i data-lucide="clipboard-list" class="w-4 h-4 text-amber-500"></i> Daily 6:30 PM EOD Reports
-            </a>
-            <a href="{{ route('reports.periodic') }}" class="btn-secondary text-xs py-2 border-[#365CF5]/40 text-[#365CF5]">
-                <i data-lucide="calendar-range" class="w-4 h-4"></i> Periodic Reports
-            </a>
-            <a href="{{ route('reports.print', ['start_date' => $startDate->toDateString(), 'end_date' => $endDate->toDateString()]) }}" target="_blank" class="btn-secondary text-xs py-2">
-                <i data-lucide="printer" class="w-4 h-4 text-[#365CF5]"></i> Print / PDF
-            </a>
-
-            <form method="GET" action="{{ route('reports.export') }}" class="flex items-center gap-1.5">
+            <!-- Right: Clean Export CSV Control -->
+            <form method="GET" action="{{ route('reports.export') }}" class="flex flex-wrap items-center gap-2">
                 <input type="hidden" name="start_date" value="{{ $startDate->toDateString() }}">
                 <input type="hidden" name="end_date" value="{{ $endDate->toDateString() }}">
-                <select name="type" class="crm-select !w-auto text-xs py-2">
+                <select name="type" class="crm-select !w-auto min-w-[210px] text-xs py-2 h-9">
                     <option value="sales_team">Sales Team Performance CSV</option>
                     <option value="leads">Leads Report CSV</option>
                     <option value="meetings">Meetings (Online/Physical) CSV</option>
@@ -46,10 +38,26 @@
                         <option value="dnc">Global DNC Registry CSV</option>
                     @endif
                 </select>
-                <button type="submit" class="btn-success text-xs py-2 cursor-pointer">
-                    <i data-lucide="download" class="w-4 h-4"></i> Export CSV
+                <button type="submit" class="btn-success text-xs py-2 px-4 h-9 cursor-pointer whitespace-nowrap">
+                    <i data-lucide="download" class="w-3.5 h-3.5"></i> Export CSV
                 </button>
             </form>
+        </div>
+
+        <!-- Secondary Quick Links Strip -->
+        <div class="pt-3 border-t crm-border flex flex-wrap items-center justify-between gap-2">
+            <span class="text-[11px] font-semibold uppercase tracking-wider" style="color: var(--text-muted);">Quick Report Views</span>
+            <div class="flex flex-wrap items-center gap-2">
+                <a href="{{ route('daily_reports.index') }}" class="btn-secondary text-xs py-1.5 px-3 h-8">
+                    <i data-lucide="clipboard-list" class="w-3.5 h-3.5 text-amber-500"></i> Daily 6:30 PM EOD Reports
+                </a>
+                <a href="{{ route('reports.periodic') }}" class="btn-secondary text-xs py-1.5 px-3 h-8">
+                    <i data-lucide="calendar-range" class="w-3.5 h-3.5 text-[#365CF5]"></i> Periodic Reports
+                </a>
+                <a href="{{ route('reports.print', ['start_date' => $startDate->toDateString(), 'end_date' => $endDate->toDateString()]) }}" target="_blank" class="btn-secondary text-xs py-1.5 px-3 h-8">
+                    <i data-lucide="printer" class="w-3.5 h-3.5 text-[#365CF5]"></i> Print / PDF
+                </a>
+            </div>
         </div>
     </div>
 
