@@ -3,6 +3,10 @@
     if (!in_array($activeTheme, ['light', 'dark'], true)) {
         $activeTheme = 'light';
     }
+    $activePalette = auth()->check() ? auth()->user()->effectiveColorPalette() : session('color_palette', 'cobalt');
+    if (!array_key_exists($activePalette, \App\Models\User::COLOR_PALETTES)) {
+        $activePalette = 'cobalt';
+    }
     $isDarkSurface = $activeTheme === 'dark';
     $brandName = \App\Models\SystemSetting::get('company_name', config('app.name', 'SalesCRM ArtxPro'));
     $sidebarUser = auth()->user();
@@ -11,7 +15,7 @@
     $unreadWhatsAppCount = (int) ($layoutUnreadWhatsAppCount ?? 0);
 @endphp
 <!DOCTYPE html>
-<html lang="{{ str_replace('_', '-', app()->getLocale()) }}" data-theme="{{ $activeTheme }}" class="{{ $isDarkSurface ? 'dark' : '' }}">
+<html lang="{{ str_replace('_', '-', app()->getLocale()) }}" data-theme="{{ $activeTheme }}" data-accent="{{ $activePalette }}" class="{{ $isDarkSurface ? 'dark' : '' }}">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -24,17 +28,200 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
 
-    <!-- Zero-Flash Light/Dark Initialization -->
+    <!-- Zero-Flash Light/Dark & Color Palette Initialization -->
     <script>
         (function() {
             const savedTheme = "{{ $activeTheme }}";
             const resolved = ['light', 'dark'].includes(savedTheme) ? savedTheme : 'light';
+            const savedPalette = "{{ $activePalette }}";
             document.documentElement.setAttribute('data-theme', resolved);
+            document.documentElement.setAttribute('data-accent', savedPalette || 'cobalt');
             document.documentElement.classList.toggle('dark', resolved === 'dark');
         })();
     </script>
 
     @vite(['resources/css/app.css', 'resources/js/app.js'])
+
+    <!-- Per-User Premium Appearance Color Modes (Calibrated for crisp WCAG contrast in both Light & Dark modes) -->
+    <style id="crm-appearance-palettes">
+        :root, html[data-accent="cobalt"] {
+            --sidebar-bg-gradient: linear-gradient(180deg, #0F1A38 0%, #13224A 60%, #0D1630 100%);
+            --accent-solid: #365CF5;
+            --accent-solid-hover: #2748D6;
+            --accent-btn-gradient: linear-gradient(135deg, #365CF5 0%, #2B4CE0 100%);
+            --accent-btn-hover: linear-gradient(135deg, #2B4CE0 0%, #1E3AC4 100%);
+            --accent-ring: rgba(54, 92, 245, 0.2);
+            --accent-sidebar-tag: #7CA0FF;
+            --accent-brand-mark: linear-gradient(135deg, #365CF5 0%, #2748D6 55%, #13B8A6 100%);
+        }
+        html[data-accent="emerald"] {
+            --primary: #059669;
+            --primary-hover: #047857;
+            --bg-page: #F2FAF7;
+            --sidebar-bg-gradient: linear-gradient(180deg, #07221B 0%, #0C342A 60%, #051A14 100%);
+            --accent-solid: #059669;
+            --accent-solid-hover: #047857;
+            --accent-btn-gradient: linear-gradient(135deg, #059669 0%, #047857 100%);
+            --accent-btn-hover: linear-gradient(135deg, #047857 0%, #065F46 100%);
+            --accent-ring: rgba(5, 150, 105, 0.22);
+            --accent-sidebar-tag: #6EE7B7;
+            --accent-brand-mark: linear-gradient(135deg, #10B981 0%, #059669 60%, #0D9488 100%);
+        }
+        html.dark[data-accent="emerald"] {
+            --primary: #10B981;
+            --primary-hover: #34D399;
+            --bg-page: #071310;
+            --bg-card: #0E1F1B;
+            --bg-card-subtle: #142B25;
+            --bg-header: rgba(14, 31, 27, 0.9);
+            --border-color: #1D3A33;
+            --border-subtle: #284D44;
+        }
+        html[data-accent="violet"] {
+            --primary: #6D28D9;
+            --primary-hover: #5B21B6;
+            --bg-page: #F6F4FC;
+            --sidebar-bg-gradient: linear-gradient(180deg, #181030 0%, #241849 60%, #120B24 100%);
+            --accent-solid: #6D28D9;
+            --accent-solid-hover: #5B21B6;
+            --accent-btn-gradient: linear-gradient(135deg, #7C3AED 0%, #6D28D9 100%);
+            --accent-btn-hover: linear-gradient(135deg, #6D28D9 0%, #5B21B6 100%);
+            --accent-ring: rgba(109, 40, 217, 0.22);
+            --accent-sidebar-tag: #C4B5FD;
+            --accent-brand-mark: linear-gradient(135deg, #8B5CF6 0%, #6D28D9 60%, #EC4899 100%);
+        }
+        html.dark[data-accent="violet"] {
+            --primary: #8B5CF6;
+            --primary-hover: #A78BFA;
+            --bg-page: #0C0918;
+            --bg-card: #161129;
+            --bg-card-subtle: #1E1836;
+            --bg-header: rgba(22, 17, 41, 0.9);
+            --border-color: #2C234B;
+            --border-subtle: #3B3063;
+        }
+        html[data-accent="ocean"] {
+            --primary: #0284C7;
+            --primary-hover: #0369A1;
+            --bg-page: #F1F8FC;
+            --sidebar-bg-gradient: linear-gradient(180deg, #071F30 0%, #0C314B 60%, #051724 100%);
+            --accent-solid: #0284C7;
+            --accent-solid-hover: #0369A1;
+            --accent-btn-gradient: linear-gradient(135deg, #0284C7 0%, #0369A1 100%);
+            --accent-btn-hover: linear-gradient(135deg, #0369A1 0%, #075985 100%);
+            --accent-ring: rgba(2, 132, 199, 0.22);
+            --accent-sidebar-tag: #7DD3FC;
+            --accent-brand-mark: linear-gradient(135deg, #0EA5E9 0%, #0284C7 60%, #14B8A6 100%);
+        }
+        html.dark[data-accent="ocean"] {
+            --primary: #38BDF8;
+            --primary-hover: #7DD3FC;
+            --bg-page: #07121C;
+            --bg-card: #0E1E2E;
+            --bg-card-subtle: #142A3F;
+            --bg-header: rgba(14, 30, 46, 0.9);
+            --border-color: #1D3A54;
+            --border-subtle: #284D6E;
+        }
+        html[data-accent="rose"] {
+            --primary: #BE123C;
+            --primary-hover: #9F1239;
+            --bg-page: #FCF4F6;
+            --sidebar-bg-gradient: linear-gradient(180deg, #240E18 0%, #361524 60%, #1A0911 100%);
+            --accent-solid: #BE123C;
+            --accent-solid-hover: #9F1239;
+            --accent-btn-gradient: linear-gradient(135deg, #E11D48 0%, #BE123C 100%);
+            --accent-btn-hover: linear-gradient(135deg, #BE123C 0%, #9F1239 100%);
+            --accent-ring: rgba(190, 18, 60, 0.22);
+            --accent-sidebar-tag: #FDA4AF;
+            --accent-brand-mark: linear-gradient(135deg, #F43F5E 0%, #BE123C 60%, #FB7185 100%);
+        }
+        html.dark[data-accent="rose"] {
+            --primary: #FB7185;
+            --primary-hover: #FDA4AF;
+            --bg-page: #14090E;
+            --bg-card: #211018;
+            --bg-card-subtle: #2C1620;
+            --bg-header: rgba(33, 16, 24, 0.9);
+            --border-color: #3F1F2E;
+            --border-subtle: #542B3E;
+        }
+        html[data-accent="amber"] {
+            --primary: #B45309;
+            --primary-hover: #92400E;
+            --bg-page: #FAF7F2;
+            --sidebar-bg-gradient: linear-gradient(180deg, #1F1712 0%, #30231A 60%, #16100C 100%);
+            --accent-solid: #B45309;
+            --accent-solid-hover: #92400E;
+            --accent-btn-gradient: linear-gradient(135deg, #D97706 0%, #B45309 100%);
+            --accent-btn-hover: linear-gradient(135deg, #B45309 0%, #92400E 100%);
+            --accent-ring: rgba(180, 83, 9, 0.22);
+            --accent-sidebar-tag: #FCD34D;
+            --accent-brand-mark: linear-gradient(135deg, #F59E0B 0%, #B45309 65%, #EA580C 100%);
+        }
+        html.dark[data-accent="amber"] {
+            --primary: #F59E0B;
+            --primary-hover: #FBBF24;
+            --bg-page: #120E0B;
+            --bg-card: #1E1712;
+            --bg-card-subtle: #292019;
+            --bg-header: rgba(30, 23, 18, 0.9);
+            --border-color: #3A2D23;
+            --border-subtle: #4E3D30;
+        }
+        html[data-accent="slate"] {
+            --primary: #334155;
+            --primary-hover: #1E293B;
+            --bg-page: #F5F6F8;
+            --sidebar-bg-gradient: linear-gradient(180deg, #111318 0%, #1C2029 60%, #0C0E12 100%);
+            --accent-solid: #334155;
+            --accent-solid-hover: #1E293B;
+            --accent-btn-gradient: linear-gradient(135deg, #334155 0%, #1E293B 100%);
+            --accent-btn-hover: linear-gradient(135deg, #1E293B 0%, #0F172A 100%);
+            --accent-ring: rgba(51, 65, 85, 0.22);
+            --accent-sidebar-tag: #CBD5E1;
+            --accent-brand-mark: linear-gradient(135deg, #475569 0%, #1E293B 100%);
+        }
+        html.dark[data-accent="slate"] {
+            --primary: #94A3B8;
+            --primary-hover: #CBD5E1;
+            --bg-page: #0B0D11;
+            --bg-card: #14171F;
+            --bg-card-subtle: #1C212B;
+            --bg-header: rgba(20, 23, 31, 0.9);
+            --border-color: #272D3B;
+            --border-subtle: #363E50;
+            --accent-btn-gradient: linear-gradient(135deg, #475569 0%, #334155 100%);
+            --accent-btn-hover: linear-gradient(135deg, #64748B 0%, #475569 100%);
+        }
+
+        /* Apply active palette tokens seamlessly to primary controls & sidebar */
+        #crm-sidebar {
+            background: var(--sidebar-bg-gradient) !important;
+        }
+        #crm-sidebar-brand-mark {
+            background: var(--accent-brand-mark) !important;
+        }
+        #crm-sidebar-role-tag {
+            color: var(--accent-sidebar-tag) !important;
+        }
+        .btn-primary {
+            background: var(--accent-btn-gradient) !important;
+            color: #FFFFFF !important;
+            box-shadow: 0 2px 10px -2px var(--accent-ring) !important;
+        }
+        .btn-primary:hover {
+            background: var(--accent-btn-hover) !important;
+        }
+        .sidebar-link.active {
+            background: var(--accent-btn-gradient) !important;
+            color: #FFFFFF !important;
+        }
+        .crm-input:focus, .form-input:focus, .form-select:focus, .crm-select:focus {
+            border-color: var(--primary) !important;
+            box-shadow: 0 0 0 3px var(--accent-ring) !important;
+        }
+    </style>
 </head>
 <body class="min-h-screen antialiased selection:bg-[#365CF5]/20 selection:text-[#365CF5]">
     <div class="flex h-screen h-dvh overflow-hidden">

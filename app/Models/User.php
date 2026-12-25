@@ -15,6 +15,58 @@ class User extends Authenticatable
     /** @use HasFactory<UserFactory> */
     use HasFactory, Notifiable;
 
+    public const COLOR_PALETTES = [
+        'cobalt' => [
+            'label' => 'Royal Cobalt',
+            'tagline' => 'Classic crisp navy & cobalt blue',
+            'sidebar' => '#0F1A38',
+            'primary' => '#365CF5',
+            'surface' => '#F4F7FC',
+        ],
+        'emerald' => [
+            'label' => 'Emerald Executive',
+            'tagline' => 'Calm forest slate & emerald',
+            'sidebar' => '#08231D',
+            'primary' => '#059669',
+            'surface' => '#F2FAF7',
+        ],
+        'violet' => [
+            'label' => 'Midnight Amethyst',
+            'tagline' => 'Modern obsidian plum & violet',
+            'sidebar' => '#181030',
+            'primary' => '#6D28D9',
+            'surface' => '#F6F4FC',
+        ],
+        'ocean' => [
+            'label' => 'Ocean Teal',
+            'tagline' => 'Deep abyssal ocean & sky teal',
+            'sidebar' => '#082032',
+            'primary' => '#0284C7',
+            'surface' => '#F1F8FC',
+        ],
+        'rose' => [
+            'label' => 'Velvet Crimson',
+            'tagline' => 'Refined burgundy charcoal & rose',
+            'sidebar' => '#240E18',
+            'primary' => '#BE123C',
+            'surface' => '#FCF4F6',
+        ],
+        'amber' => [
+            'label' => 'Espresso Amber',
+            'tagline' => 'Warm espresso dark & bronze amber',
+            'sidebar' => '#1F1712',
+            'primary' => '#B45309',
+            'surface' => '#FAF7F2',
+        ],
+        'slate' => [
+            'label' => 'Graphite Mono',
+            'tagline' => 'Minimal carbon graphite & slate',
+            'sidebar' => '#111318',
+            'primary' => '#334155',
+            'surface' => '#F5F6F8',
+        ],
+    ];
+
     protected $fillable = [
         'role_id',
         'name',
@@ -25,6 +77,7 @@ class User extends Authenticatable
         'timezone',
         'avatar_path',
         'theme_preference',
+        'color_palette',
         'password',
         'last_login_at',
     ];
@@ -188,6 +241,13 @@ class User extends Authenticatable
     public function effectiveTheme(): string
     {
         return $this->theme_preference === 'dark' ? 'dark' : 'light';
+    }
+
+    public function effectiveColorPalette(): string
+    {
+        return array_key_exists((string) $this->color_palette, self::COLOR_PALETTES)
+            ? (string) $this->color_palette
+            : 'cobalt';
     }
 
     public function getAvatarUrlAttribute(): ?string

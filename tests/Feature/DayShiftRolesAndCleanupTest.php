@@ -82,6 +82,19 @@ class DayShiftRolesAndCleanupTest extends TestCase
 
         $this->assertNotEquals('gamification', $this->salesPerson->fresh()->theme_preference);
         $this->assertContains($this->salesPerson->fresh()->effectiveTheme(), ['light', 'dark']);
+
+        // Per-user Appearance Color Palette (Sales Person can customize independently)
+        $this->actingAs($this->salesPerson)
+            ->postJson('/theme/palette', ['color_palette' => 'emerald'])
+            ->assertOk()
+            ->assertJson(['success' => true, 'color_palette' => 'emerald']);
+
+        $this->assertEquals('emerald', $this->salesPerson->fresh()->effectiveColorPalette());
+        $this->assertEquals('cobalt', $this->head->fresh()->effectiveColorPalette());
+
+        $this->actingAs($this->salesPerson)
+            ->postJson('/theme/palette', ['color_palette' => 'invalid_neon'])
+            ->assertStatus(422);
     }
 
     public function test_core_pages_render_cleanly_for_both_sales_head_and_sales_person(): void

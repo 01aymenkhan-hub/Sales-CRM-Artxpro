@@ -40,8 +40,9 @@ Route::get('/login', [AuthController::class, 'showLogin'])->name('login');
 Route::post('/login', [AuthController::class, 'login'])->name('login.post')->middleware('throttle:15,1');
 Route::post('/logout', [AuthController::class, 'logout'])->name('logout');
 
-// Theme Switcher (Light / Dark only)
+// Theme & Appearance Switcher (Light / Dark + Per-User Color Palettes)
 Route::post('/theme/toggle', [AuthController::class, 'toggleTheme'])->name('theme.toggle');
+Route::post('/theme/palette', [AuthController::class, 'updateColorPalette'])->name('theme.palette')->middleware('auth');
 
 // Public Webhooks (CSRF-exempt in bootstrap/app.php)
 Route::get('/webhooks/whatsapp', [WhatsAppController::class, 'webhookVerify'])->name('webhooks.whatsapp.verify');

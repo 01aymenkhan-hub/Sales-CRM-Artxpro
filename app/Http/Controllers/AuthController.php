@@ -69,7 +69,10 @@ class AuthController extends Controller
             RateLimiter::clear($throttleKey);
             $user->update(['last_login_at' => now()]);
             $safeTheme = in_array($user->theme_preference, ['light', 'dark'], true) ? $user->theme_preference : 'light';
-            session(['theme' => $safeTheme]);
+            session([
+                'theme' => $safeTheme,
+                'color_palette' => $user->effectiveColorPalette(),
+            ]);
             $request->session()->regenerate();
 
             AuditService::log('user_login', $user, null, ['email' => $user->email], $user);
@@ -124,6 +127,31 @@ class AuthController extends Controller
         ]);
     }
 
+    public function updateColorPalette(Request $request): JsonResponse
+    {
+        $user = Auth::user();
+        $allowed = array_keys(User::COLOR_PALETTES);
+        $requested = (string) $request->input('color_palette', 'cobalt');
+
+        if (!in_array($requested, $allowed, true)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Invalid color palette selected.',
+            ], 422);
+        }
+
+        if ($user) {
+            $user->update(['color_palette' => $requested]);
+        }
+
+        session(['color_palette' => $requested]);
+
+        return response()->json([
+            'success' => true,
+            'color_palette' => $requested,
+        ]);
+    }
+
     public function profile(): View
     {
         $user = Auth::user();
@@ -144,6 +172,7 @@ class AuthController extends Controller
             'country' => ['required', 'string', 'max:100'],
             'timezone' => ['required', 'string', 'in:' . implode(',', \DateTimeZone::listIdentifiers())],
             'theme_preference' => ['required', 'in:light,dark'],
+            'color_palette' => ['nullable', 'in:' . implode(',', array_keys(User::COLOR_PALETTES))],
             'avatar' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:3072'],
             'password' => ['nullable', 'string', 'min:8', 'confirmed'],
         ]);
@@ -160,6 +189,9 @@ class AuthController extends Controller
         $user->country = $validated['country'];
         $user->timezone = $validated['timezone'];
         $user->theme_preference = $validated['theme_preference'];
+        if (!empty($validated['color_palette'])) {
+            $user->color_palette = $validated['color_palette'];
+        }
 
         if ($request->hasFile('avatar')) {
             if ($user->avatar_path && Storage::exists($user->avatar_path)) {
@@ -173,7 +205,10 @@ class AuthController extends Controller
         }
 
         $user->save();
-        session(['theme' => $user->theme_preference]);
+        session([
+            'theme' => $user->theme_preference,
+            'color_palette' => $user->effectiveColorPalette(),
+        ]);
 
         AuditService::log('profile_updated', $user, $oldValues, [
             'name' => $user->name,
