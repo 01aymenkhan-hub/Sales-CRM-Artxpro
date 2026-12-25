@@ -199,6 +199,7 @@ class DealClosureController extends Controller
             if ($request->hasFile('documents')) {
                 foreach ($request->file('documents') as $file) {
                     $storedPath = $file->store('deal_documents/' . $deal->id);
+                    $rawBytes = \Illuminate\Support\Facades\Storage::get($storedPath);
                     Document::create([
                         'lead_id' => $lead->id,
                         'deal_closure_request_id' => $deal->id,
@@ -210,6 +211,7 @@ class DealClosureController extends Controller
                         'mime_type' => $file->getMimeType(),
                         'file_extension' => strtolower($file->getClientOriginalExtension()),
                         'category' => 'quotation',
+                        'file_contents' => $rawBytes !== null ? base64_encode($rawBytes) : null,
                     ]);
                 }
             }
@@ -287,6 +289,7 @@ class DealClosureController extends Controller
             }
 
             $storedPath = $file->store('deal_receipts/' . $lockedDeal->id);
+            $rawBytes = \Illuminate\Support\Facades\Storage::get($storedPath);
             $receiptDoc = Document::create([
                 'lead_id' => $lockedDeal->lead_id,
                 'deal_closure_request_id' => $lockedDeal->id,
@@ -298,6 +301,7 @@ class DealClosureController extends Controller
                 'mime_type' => $file->getMimeType(),
                 'file_extension' => strtolower($file->getClientOriginalExtension()),
                 'category' => 'payment_receipt',
+                'file_contents' => $rawBytes !== null ? base64_encode($rawBytes) : null,
             ]);
 
             $lockedDeal->update([

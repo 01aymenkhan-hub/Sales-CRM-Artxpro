@@ -42,6 +42,7 @@ class DocumentController extends Controller
 
         $file = $request->file('document');
         $storedPath = $file->store('crm_documents/' . $lead->id);
+        $rawBytes = Storage::get($storedPath);
 
         $doc = Document::create([
             'lead_id' => $lead->id,
@@ -54,6 +55,7 @@ class DocumentController extends Controller
             'mime_type' => $file->getMimeType(),
             'file_extension' => strtolower($file->getClientOriginalExtension()),
             'category' => $validated['category'],
+            'file_contents' => $rawBytes !== null ? base64_encode($rawBytes) : null,
         ]);
 
         AuditService::log('document_uploaded', $doc, null, [
@@ -87,7 +89,7 @@ class DocumentController extends Controller
             }
         }
 
-        if (!Storage::exists($document->file_path)) {
+        if (!$document->ensureAvailableOnStorage()) {
             abort(404, 'File not found on storage.');
         }
 
@@ -125,7 +127,7 @@ class DocumentController extends Controller
             }
         }
 
-        if (!Storage::exists($document->file_path)) {
+        if (!$document->ensureAvailableOnStorage()) {
             abort(404, 'File not found on storage.');
         }
 

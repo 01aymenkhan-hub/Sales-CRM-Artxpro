@@ -240,11 +240,20 @@ class ClientProjectsRedesignTest extends TestCase
         $this->actingAs($this->repA)
             ->post("/projects/{$project->id}/files", [
                 'category' => 'client_approval',
-                'document' => UploadedFile::fake()->create('design-signoff.pdf', 120, 'application/pdf'),
+                'document' => UploadedFile::fake()->createWithContent('design-signoff.pdf', "%PDF-1.4\n%Test PDF\n%%EOF"),
             ])
             ->assertRedirect();
 
         $this->assertEquals(1, $project->documents()->count());
+
+        // Simulate Render ephemeral container redeploy wiping local disk -> file must auto-restore from DB backup!
+        $uploadedDoc = $project->documents()->firstOrFail();
+        Storage::delete($uploadedDoc->file_path);
+        $this->assertFalse(Storage::exists($uploadedDoc->file_path));
+
+        $this->actingAs($this->repA)->get("/documents/{$uploadedDoc->id}/download")->assertOk();
+        $this->actingAs($this->repA)->get("/documents/{$uploadedDoc->id}/preview")->assertOk();
+        $this->actingAs($this->repB)->get("/documents/{$uploadedDoc->id}/download")->assertStatus(403);
 
         // Sales Person can duplicate a shared template into My Templates without Sales Head approval
         $shared = ProjectTemplate::where('scope', 'shared')->firstOrFail();

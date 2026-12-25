@@ -14,6 +14,7 @@ use App\Models\ProjectUpdate;
 use Carbon\Carbon;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 
 /**
  * Post-close Client Project & Delivery Workspace service:
@@ -581,6 +582,7 @@ class ClientProjectService
         $allowedCategory = array_key_exists($category, self::FILE_CATEGORIES) ? $category : 'project_document';
         $path = $file->store('crm_documents/project_files/' . $project->id);
 
+        $rawBytes = Storage::get($path);
         $doc = Document::create([
             'lead_id' => $project->alreadyClient?->lead_id,
             'deal_closure_request_id' => $project->deal_closure_request_id,
@@ -593,6 +595,7 @@ class ClientProjectService
             'mime_type' => $file->getMimeType() ?: 'application/octet-stream',
             'file_extension' => strtolower($file->getClientOriginalExtension()),
             'category' => $allowedCategory,
+            'file_contents' => $rawBytes !== null ? base64_encode($rawBytes) : null,
         ]);
 
         AuditService::log('project_file_uploaded', $doc, null, [
