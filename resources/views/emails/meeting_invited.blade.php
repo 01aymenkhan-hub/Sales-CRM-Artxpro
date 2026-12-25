@@ -44,10 +44,25 @@
                         </td>
                     </tr>
                     <tr>
-                        <td style="padding:11px 16px;font-size:12px;font-weight:700;color:#64748b;text-transform:uppercase;letter-spacing:0.04em;border-bottom:1px solid #e2e8f0;">Sales Team</td>
-                        <td style="padding:11px 16px;font-size:13.5px;color:#0f172a;border-bottom:1px solid #e2e8f0;">
-                            Sales Head: <strong>{{ $meeting->salesHead?->name ?? 'Assigned' }}</strong><br>
-                            Sales Person: <strong>{{ ($meeting->salesPerson ?? $meeting->closer)?->name ?? 'N/A' }}</strong>
+                        <td style="padding:11px 16px;font-size:12px;font-weight:700;color:#64748b;text-transform:uppercase;letter-spacing:0.04em;border-bottom:1px solid #e2e8f0;vertical-align:top;">Guests</td>
+                        <td style="padding:11px 16px;font-size:13px;color:#0f172a;line-height:1.65;border-bottom:1px solid #e2e8f0;">
+                            @if($meeting->salesHead)
+                                <div><strong>{{ $meeting->salesHead->clean_name }}</strong> — <span style="color:#475569;">Sales Head</span>@if($meeting->salesHead->email) <span style="color:#64748b;">({{ $meeting->salesHead->email }})</span>@endif</div>
+                            @endif
+                            @php $sp = $meeting->salesPerson ?? $meeting->closer; @endphp
+                            @if($sp && (!$meeting->salesHead || $sp->id !== $meeting->salesHead->id))
+                                <div><strong>{{ $sp->clean_name }}</strong> — <span style="color:#475569;">Sales Person</span>@if($sp->email) <span style="color:#64748b;">({{ $sp->email }})</span>@endif</div>
+                            @endif
+                            @foreach($meeting->invitees as $inv)
+                                <div>
+                                    @if($inv->name)
+                                        <strong>{{ $inv->name }}</strong> <span style="color:#64748b;">({{ $inv->email }})</span>
+                                    @else
+                                        <strong>{{ $inv->email }}</strong>
+                                    @endif
+                                    — <span style="color:#475569;">{{ $inv->role_label ?: 'Team Member' }}</span>
+                                </div>
+                            @endforeach
                         </td>
                     </tr>
                     @if($meeting->isPhysical())

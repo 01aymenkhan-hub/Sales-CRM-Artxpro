@@ -921,12 +921,31 @@ class GoogleCalendarService
         $contactLine = e((string) ($meeting->lead?->client_name ?? 'N/A'))
             . ($meeting->lead?->phone ? ' (' . e($meeting->lead->phone) . ')' : '');
 
-        $teamParts = [];
+        // Ordered Participant List: Sales Head at top with position, then Sales Person, then Invited Members (email + position)
+        $attendeeLines = [];
         if ($meeting->salesHead) {
-            $teamParts[] = e($meeting->salesHead->name) . ' (Sales Head)';
+            $attendeeLines[] = '• ' . e($meeting->salesHead->clean_name) . ' — <i>Sales Head</i>'
+                . ($meeting->salesHead->email ? ' (' . e($meeting->salesHead->email) . ')' : '');
         }
         if ($salesPerson && (!$meeting->salesHead || $salesPerson->id !== $meeting->salesHead->id)) {
-            $teamParts[] = e($salesPerson->name) . ' (Sales Person)';
+            $attendeeLines[] = '• ' . e($salesPerson->clean_name) . ' — <i>Sales Person</i>'
+                . ($salesPerson->email ? ' (' . e($salesPerson->email) . ')' : '');
+        }
+        foreach ($meeting->invitees as $invitee) {
+            if (empty($invitee->email)) {
+                continue;
+            }
+            $pos = trim((string) ($invitee->role_label ?: 'Team Member'));
+            $invLabel = !empty($invitee->name)
+                ? e($invitee->name) . ' (' . e($invitee->email) . ')'
+                : e($invitee->email);
+            $attendeeLines[] = '• ' . $invLabel . ' — <i>' . e($pos) . '</i>';
+        }
+        if ($meeting->lead?->client_name || $meeting->lead?->email) {
+            $clientPos = $meeting->lead?->designation ?: 'Client';
+            $clientLabel = e($meeting->lead?->client_name ?: $businessName)
+                . ($meeting->lead?->email ? ' (' . e($meeting->lead->email) . ')' : '');
+            $attendeeLines[] = '• ' . $clientLabel . ' — <i>' . e($clientPos) . '</i>';
         }
 
         $descLines = [
@@ -934,7 +953,6 @@ class GoogleCalendarService
             '',
             '<b>Client:</b> ' . e($businessName),
             '<b>Contact:</b> ' . $contactLine,
-            '<b>Team:</b> ' . implode(' · ', $teamParts ?: ['ArtxPro Sales Team']),
         ];
 
         $location = null;
@@ -950,6 +968,11 @@ class GoogleCalendarService
             $descLines[] = '<b>Meeting Link:</b> <a href="' . e($meeting->zoom_join_url) . '">Join Meeting</a>';
         } elseif (!empty($meeting->google_meet_url)) {
             $descLines[] = '<b>Google Meet:</b> <a href="' . e($meeting->google_meet_url) . '">Join Google Meet</a>';
+        }
+
+        if (!empty($attendeeLines)) {
+            $descLines[] = '';
+            $descLines[] = '<b>Attendees:</b><br>' . implode('<br>', $attendeeLines);
         }
 
         $descLines[] = '';
@@ -993,20 +1016,41 @@ class GoogleCalendarService
             ];
         }
 
-        // Deduplicate all attendees: Sales Person, Sales Head, Client, and External Invited Members
-        $rawAttendees = array_filter([
-            $salesPerson?->email ? ['email' => $salesPerson->email, 'displayName' => $salesPerson->name] : null,
-            $meeting->salesHead?->email ? ['email' => $meeting->salesHead->email, 'displayName' => $meeting->salesHead->name] : null,
-            $meeting->lead?->email ? ['email' => $meeting->lead->email, 'displayName' => $meeting->lead->client_name ?: $meeting->lead->business_name] : null,
-        ]);
+        // Ordered & deduplicated attendees: Sales Head first (top), Sales Person, Invited Members (with position), then Client
+        $rawAttendees = [];
+
+        if ($meeting->salesHead?->email) {
+            $rawAttendees[] = [
+                'email' => $meeting->salesHead->email,
+                'displayName' => $meeting->salesHead->clean_name . ' (Sales Head)',
+            ];
+        }
+
+        if ($salesPerson?->email) {
+            $rawAttendees[] = [
+                'email' => $salesPerson->email,
+                'displayName' => $salesPerson->clean_name . ' (Sales Person)',
+            ];
+        }
 
         foreach ($meeting->invitees as $invitee) {
             if (!empty($invitee->email)) {
+                $pos = trim((string) ($invitee->role_label ?: 'Team Member'));
+                $base = !empty($invitee->name) ? trim((string) $invitee->name) : trim((string) $invitee->email);
                 $rawAttendees[] = [
                     'email' => $invitee->email,
-                    'displayName' => $invitee->name ?: $invitee->email,
+                    'displayName' => "{$base} ({$pos})",
                 ];
             }
+        }
+
+        if ($meeting->lead?->email) {
+            $clientBase = $meeting->lead->client_name ?: $meeting->lead->business_name;
+            $clientPos = $meeting->lead->designation ?: 'Client';
+            $rawAttendees[] = [
+                'email' => $meeting->lead->email,
+                'displayName' => "{$clientBase} ({$clientPos})",
+            ];
         }
 
         $deduped = [];
