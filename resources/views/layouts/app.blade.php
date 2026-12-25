@@ -334,6 +334,16 @@
 
                 <!-- Header Actions -->
                 <div class="flex items-center gap-1.5 sm:gap-2.5 flex-shrink-0">
+                    <!-- Lightweight Permission-Aware Global Search Trigger (Ctrl+K) -->
+                    <button type="button" id="crm-global-search-btn" onclick="openGlobalSearch()"
+                            class="inline-flex items-center gap-2 px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-xl border crm-border hover:border-[#365CF5]/60 transition-colors text-xs cursor-pointer"
+                            style="background-color: var(--bg-card-subtle); color: var(--text-muted);"
+                            title="Global Search (Ctrl+K)" aria-label="Global Search">
+                        <i data-lucide="search" class="w-3.5 h-3.5"></i>
+                        <span class="hidden md:inline">Search...</span>
+                        <kbd class="hidden xl:inline-block px-1.5 py-0.5 text-[10px] font-bold rounded border crm-border" style="background-color: var(--bg-card);">Ctrl K</kbd>
+                    </button>
+
                     <a href="{{ route('meetings.create') }}" class="hidden lg:inline-flex btn-primary text-xs py-2 px-3 whitespace-nowrap">
                         <i data-lucide="calendar-plus" class="w-3.5 h-3.5"></i>
                         <span>Book Meeting</span>
@@ -430,8 +440,8 @@
             </div>
 
             <!-- Scrollable Content Canvas -->
-            <main class="flex-1 overflow-y-auto overflow-x-hidden p-3 sm:p-5 lg:p-7">
-                <div class="max-w-[1520px] mx-auto">
+            <main class="flex-1 overflow-y-auto overflow-x-hidden p-3 sm:p-5 lg:p-6">
+                <div class="max-w-[1720px] mx-auto">
                     <!-- Unsubmitted / Forgotten Draft Daily Report Reminder Banner -->
                     @if($pendingDraftReports->isNotEmpty() && !request()->routeIs('daily_reports.show'))
                         @php $latestDraft = $pendingDraftReports->first(); @endphp
@@ -540,6 +550,120 @@
     <div id="crm-toast-stack" aria-live="polite" aria-atomic="false"
          class="fixed bottom-4 right-4 z-[90] flex flex-col-reverse gap-3 w-[calc(100vw-2rem)] sm:w-[390px] max-w-[390px] pointer-events-none"></div>
     <script type="application/json" id="crm-notification-config">@json($notifConfigPayload)</script>
+
+    <!-- Permission-Aware Global Search Modal (Ctrl+K) -->
+    <div id="crm-global-search-modal" class="fixed inset-0 z-[95] hidden items-start justify-center pt-[10vh] p-4 bg-slate-950/60 backdrop-blur-xs" onclick="if (event.target === this) closeGlobalSearch()">
+        <div class="crm-card w-full max-w-xl overflow-hidden shadow-2xl border crm-border">
+            <div class="flex items-center gap-2.5 px-4 py-3 border-b crm-border">
+                <i data-lucide="search" class="w-4 h-4 text-[#365CF5] flex-shrink-0"></i>
+                <input type="text" id="crm-global-search-input" autocomplete="off"
+                       placeholder="Search leads, clients, projects, meetings, deals, or phone..."
+                       class="w-full bg-transparent border-0 outline-none text-sm" style="color: var(--text-primary);">
+                <button type="button" onclick="closeGlobalSearch()" class="text-[11px] font-bold px-2 py-0.5 rounded border crm-border cursor-pointer" style="color: var(--text-muted);">ESC</button>
+            </div>
+            <div id="crm-global-search-results" class="max-h-[60vh] overflow-y-auto p-3 text-xs" style="color: var(--text-muted);">
+                <div class="py-6 text-center">Type at least 2 characters to search across your CRM workspace.</div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+    (function() {
+        const searchEndpoint = @json(route('search.global'));
+        let searchTimer = null;
+        let searchAbort = null;
+
+        window.openGlobalSearch = function() {
+            const modal = document.getElementById('crm-global-search-modal');
+            const input = document.getElementById('crm-global-search-input');
+            if (!modal) return;
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+            setTimeout(() => input && input.focus(), 20);
+        };
+
+        window.closeGlobalSearch = function() {
+            const modal = document.getElementById('crm-global-search-modal');
+            if (!modal) return;
+            modal.classList.add('hidden');
+            modal.classList.remove('flex');
+        };
+
+        document.addEventListener('keydown', (e) => {
+            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+                e.preventDefault();
+                openGlobalSearch();
+            } else if (e.key === 'Escape') {
+                closeGlobalSearch();
+            }
+        });
+
+        const input = document.getElementById('crm-global-search-input');
+        const resultsEl = document.getElementById('crm-global-search-results');
+
+        if (input && resultsEl) {
+            input.addEventListener('input', () => {
+                const q = input.value.trim();
+                if (searchTimer) clearTimeout(searchTimer);
+                if (q.length < 2) {
+                    resultsEl.innerHTML = '<div class="py-6 text-center">Type at least 2 characters to search across your CRM workspace.</div>';
+                    return;
+                }
+                resultsEl.innerHTML = '<div class="py-6 text-center">Searching...</div>';
+                searchTimer = setTimeout(async () => {
+                    if (searchAbort) searchAbort.abort();
+                    searchAbort = new AbortController();
+                    try {
+                        const res = await fetch(searchEndpoint + '?q=' + encodeURIComponent(q), {
+                            headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+                            signal: searchAbort.signal
+                        });
+                        if (!res.ok) throw new Error('Search failed');
+                        const data = await res.json();
+                        const groups = data.groups || [];
+                        if (groups.length === 0) {
+                            resultsEl.innerHTML = '<div class="py-6 text-center">No matching records found.</div>';
+                            return;
+                        }
+                        const esc = (s) => String(s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+                        resultsEl.innerHTML = groups.map(g => `
+                            <div class="mb-3 last:mb-0">
+                                <div class="px-2 py-1 text-[10px] font-bold uppercase tracking-wider opacity-75">${esc(g.label)}</div>
+                                <div class="space-y-1">
+                                    ${g.items.map(item => `
+                                        <a href="${esc(item.url)}" class="flex items-center justify-between gap-3 px-3 py-2 rounded-xl hover:bg-[#365CF5]/10 transition-colors">
+                                            <div class="min-w-0">
+                                                <div class="font-semibold text-xs truncate" style="color: var(--text-primary);">${esc(item.title)}</div>
+                                                <div class="text-[11px] truncate opacity-80">${esc(item.subtitle)}</div>
+                                            </div>
+                                            <span class="text-[10px] font-bold px-2 py-0.5 rounded-md bg-slate-200/70 dark:bg-slate-800 flex-shrink-0">${esc(item.badge)}</span>
+                                        </a>
+                                    `).join('')}
+                                </div>
+                            </div>
+                        `).join('');
+                    } catch (err) {
+                        if (err.name !== 'AbortError') {
+                            resultsEl.innerHTML = '<div class="py-6 text-center text-rose-500">Unable to complete search right now.</div>';
+                        }
+                    }
+                }, 180);
+            });
+        }
+
+        // Lightweight double-submit protection on POST/PUT/DELETE forms
+        document.addEventListener('submit', (e) => {
+            const form = e.target;
+            if (!form || form.method.toLowerCase() === 'get' || form.dataset.allowResubmit === '1') return;
+            if (form.dataset.submitting === '1') {
+                e.preventDefault();
+                return;
+            }
+            form.dataset.submitting = '1';
+            setTimeout(() => { delete form.dataset.submitting; }, 4000);
+        });
+    })();
+    </script>
 
     @stack('scripts')
 </body>

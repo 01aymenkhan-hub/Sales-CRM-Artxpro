@@ -68,11 +68,16 @@ class DocumentController extends Controller
     public function download(Document $document): StreamedResponse
     {
         $user = Auth::user();
-        $document->loadMissing(['lead', 'dealClosureRequest']);
+        $document->loadMissing(['lead', 'dealClosureRequest', 'clientProject']);
 
         if (!$user->isAdmin()) {
             $isUploader = (int) $document->uploaded_by === (int) $user->id;
-            if ($document->deal_closure_request_id) {
+            if ($document->client_project_id) {
+                $projectOwnerId = $document->clientProject?->owner_sales_person_id;
+                if (!$isUploader && (int) $projectOwnerId !== (int) $user->id) {
+                    abort(403, 'Unauthorized: Project files are restricted to Sales Head and the owning Sales Person.');
+                }
+            } elseif ($document->deal_closure_request_id) {
                 $ownerId = $document->dealClosureRequest?->sales_person_id ?: $document->dealClosureRequest?->closer_id;
                 if (!$isUploader && (int) $ownerId !== (int) $user->id) {
                     abort(403, 'Unauthorized: Deal documents are restricted to Sales Head and the owning Sales Person.');
@@ -93,6 +98,50 @@ class DocumentController extends Controller
         $safeName = preg_replace('/[^\w.\- ()]/', '_', basename((string) ($document->original_name ?: $document->file_name))) ?: 'document';
 
         return Storage::download($document->file_path, $safeName);
+    }
+
+    /**
+     * Safe inline preview for images & PDFs in the Files & Reports tab.
+     */
+    public function preview(Document $document)
+    {
+        $user = Auth::user();
+        $document->loadMissing(['lead', 'dealClosureRequest', 'clientProject']);
+
+        if (!$user->isAdmin()) {
+            $isUploader = (int) $document->uploaded_by === (int) $user->id;
+            if ($document->client_project_id) {
+                $projectOwnerId = $document->clientProject?->owner_sales_person_id;
+                if (!$isUploader && (int) $projectOwnerId !== (int) $user->id) {
+                    abort(403);
+                }
+            } elseif ($document->deal_closure_request_id) {
+                $ownerId = $document->dealClosureRequest?->sales_person_id ?: $document->dealClosureRequest?->closer_id;
+                if (!$isUploader && (int) $ownerId !== (int) $user->id) {
+                    abort(403);
+                }
+            } elseif ($document->lead && !$user->canAccessLead($document->lead) && !$isUploader) {
+                abort(403);
+            }
+        }
+
+        if (!Storage::exists($document->file_path)) {
+            abort(404, 'File not found on storage.');
+        }
+
+        $allowedInline = ['pdf', 'jpg', 'jpeg', 'png', 'webp', 'gif'];
+        $ext = strtolower((string) $document->file_extension);
+        if (!in_array($ext, $allowedInline, true)) {
+            return $this->download($document);
+        }
+
+        $safeName = preg_replace('/[^\w.\- ()]/', '_', basename((string) ($document->original_name ?: $document->file_name))) ?: 'preview';
+
+        return response()->file(Storage::path($document->file_path), [
+            'Content-Type' => $document->mime_type ?: 'application/octet-stream',
+            'Content-Disposition' => 'inline; filename="' . $safeName . '"',
+            'X-Content-Type-Options' => 'nosniff',
+        ]);
     }
 
     public function destroy(Document $document): RedirectResponse

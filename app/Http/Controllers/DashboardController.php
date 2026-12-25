@@ -91,8 +91,13 @@ class DashboardController extends Controller
         $newClientRevenue = (float) DealClosureRequest::won()->where('client_type', 'new_client')->sum('deal_amount');
         $existingClientRevenue = (float) DealClosureRequest::won()->where('client_type', 'existing_client')->sum('deal_amount');
 
-        // Client Projects & Daily Reports KPIs
-        $activeProjectsCount = ClientProject::where('status', 'active')->count();
+        // Client Projects & Daily Reports KPIs (with Health Visibility!)
+        $activeProjects = ClientProject::with(['milestones', 'cycles', 'alreadyClient'])
+            ->where('status', 'active')
+            ->get();
+        $activeProjectsCount = $activeProjects->count();
+        $delayedProjectsCount = $activeProjects->filter(fn($p) => $p->health['key'] === ClientProject::HEALTH_DELAYED)->count();
+        $projectsNeedingUpdateCount = $activeProjects->filter(fn($p) => $p->needsClientUpdate(7))->count();
         $todaySubmittedReports = DailySalesReport::whereDate('report_date', $today->toDateString())
             ->where('status', DailySalesReport::STATUS_SUBMITTED)
             ->count();
@@ -193,6 +198,8 @@ class DashboardController extends Controller
             'newClientRevenue',
             'existingClientRevenue',
             'activeProjectsCount',
+            'delayedProjectsCount',
+            'projectsNeedingUpdateCount',
             'todaySubmittedReports',
             'todayDraftReports',
             'followUpsDue',
@@ -255,12 +262,14 @@ class DashboardController extends Controller
             ->get();
 
         $myLeads = (clone $myLeadQuery)->with('service')->orderBy('created_at', 'desc')->limit(6)->get();
-        $myActiveProjects = ClientProject::with(['alreadyClient', 'service'])
+        $myActiveProjects = ClientProject::with(['alreadyClient', 'service', 'milestones', 'cycles'])
             ->where('owner_sales_person_id', $user->id)
             ->where('status', 'active')
             ->orderBy('updated_at', 'desc')
             ->limit(5)
             ->get();
+        $myDelayedProjectsCount = $myActiveProjects->filter(fn($p) => $p->health['key'] === ClientProject::HEALTH_DELAYED)->count();
+        $myProjectsNeedingUpdateCount = $myActiveProjects->filter(fn($p) => $p->needsClientUpdate(7))->count();
 
         $pendingTasks = FollowUp::with('lead')
             ->where('assigned_to', $user->id)
@@ -299,6 +308,8 @@ class DashboardController extends Controller
             'schedule',
             'myLeads',
             'myActiveProjects',
+            'myDelayedProjectsCount',
+            'myProjectsNeedingUpdateCount',
             'pendingTasks',
             'pendingReschedules',
             'charts',

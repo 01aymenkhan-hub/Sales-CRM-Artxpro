@@ -23,6 +23,7 @@ class DatabaseSeeder extends Seeder
             SystemSettingSeeder::class,
             AchievementSeeder::class,
             ServiceSeeder::class,
+            ProjectTemplateSeeder::class,
         ]);
 
         $adminRole = Role::where('name', 'admin')->first();

@@ -94,7 +94,16 @@
                                 </div>
                             </td>
                             <td>
-                                <div class="text-xs font-semibold" style="color: var(--text-primary);">{{ $lead->phone }}</div>
+                                <div class="inline-flex items-center gap-1.5">
+                                    <span class="text-xs font-semibold" style="color: var(--text-primary);">{{ $lead->phone }}</span>
+                                    @if($lead->phone)
+                                        <button type="button"
+                                                onclick="navigator.clipboard.writeText(@js($lead->phone)).then(() => { this.textContent = '✓'; setTimeout(() => this.textContent = 'Copy', 1400); })"
+                                                class="text-[10px] font-bold px-1.5 py-0.5 rounded border crm-border hover:border-[#365CF5] hover:text-[#365CF5] transition-colors cursor-pointer"
+                                                style="color: var(--text-muted);"
+                                                title="Copy phone number">Copy</button>
+                                    @endif
+                                </div>
                                 @if($lead->email)
                                     <div class="text-[11px]" style="color: var(--text-muted);">{{ $lead->email }}</div>
                                 @endif

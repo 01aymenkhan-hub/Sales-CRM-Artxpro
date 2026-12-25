@@ -13,6 +13,7 @@ use App\Http\Controllers\DealClosureController;
 use App\Http\Controllers\DncController;
 use App\Http\Controllers\DocumentController;
 use App\Http\Controllers\FollowUpMeetingController;
+use App\Http\Controllers\GlobalSearchController;
 use App\Http\Controllers\IntegrationController;
 use App\Http\Controllers\LeadController;
 use App\Http\Controllers\LeadDistributionController;
@@ -22,6 +23,7 @@ use App\Http\Controllers\MeetingController;
 use App\Http\Controllers\NotificationController;
 use App\Http\Controllers\PerformanceController;
 use App\Http\Controllers\PipelineController;
+use App\Http\Controllers\ProjectTemplateController;
 use App\Http\Controllers\ReportController;
 use App\Http\Controllers\ReschedulingController;
 use App\Http\Controllers\ServiceController;
@@ -52,6 +54,7 @@ Route::post('/webhooks/leads/generic', [LeadDistributionController::class, 'gene
 // Authenticated Routes (2 Roles: Sales Head [admin] & Sales Person [sales_person])
 Route::middleware(['auth', 'active'])->group(function () {
     Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');
+    Route::get('/search/global', [GlobalSearchController::class, 'search'])->name('search.global');
 
     // Profile & Avatars
     Route::get('/profile', [AuthController::class, 'profile'])->name('profile');
@@ -170,11 +173,28 @@ Route::middleware(['auth', 'active'])->group(function () {
     // Client Projects & Post-Close Delivery Workspace
     Route::prefix('projects')->name('projects.')->group(function () {
         Route::get('/', [ClientProjectController::class, 'index'])->name('index');
+        Route::get('/create', [ClientProjectController::class, 'create'])->name('create');
+        Route::post('/', [ClientProjectController::class, 'store'])->name('store');
         Route::get('/{project}', [ClientProjectController::class, 'show'])->name('show');
         Route::put('/{project}', [ClientProjectController::class, 'update'])->name('update');
+        Route::post('/{project}/weighted-progress', [ClientProjectController::class, 'toggleWeightedProgress'])->name('weighted_progress');
+        Route::post('/{project}/apply-template', [ClientProjectController::class, 'applyTemplate'])->name('apply_template');
+        Route::post('/{project}/cycles/next', [ClientProjectController::class, 'startNextCycle'])->name('cycles.next');
         Route::post('/{project}/milestones', [ClientProjectController::class, 'storeMilestone'])->name('milestones.store');
+        Route::post('/{project}/milestones/reorder', [ClientProjectController::class, 'reorderMilestones'])->name('milestones.reorder');
         Route::put('/{project}/milestones/{milestone}', [ClientProjectController::class, 'updateMilestone'])->name('milestones.update');
+        Route::delete('/{project}/milestones/{milestone}', [ClientProjectController::class, 'destroyMilestone'])->name('milestones.destroy');
         Route::post('/{project}/updates', [ClientProjectController::class, 'storeUpdate'])->name('updates.store');
+        Route::post('/{project}/files', [ClientProjectController::class, 'storeFile'])->name('files.store');
+    });
+
+    // Service-Based Project Templates (Manageable by BOTH Sales Head & Sales Person)
+    Route::prefix('project-templates')->name('project_templates.')->group(function () {
+        Route::get('/', [ProjectTemplateController::class, 'index'])->name('index');
+        Route::post('/', [ProjectTemplateController::class, 'store'])->name('store');
+        Route::put('/{template}', [ProjectTemplateController::class, 'update'])->name('update');
+        Route::post('/{template}/duplicate', [ProjectTemplateController::class, 'duplicate'])->name('duplicate');
+        Route::delete('/{template}', [ProjectTemplateController::class, 'destroy'])->name('destroy');
     });
 
     // Meetings Management (Online + Physical + Mandatory Sales Head + External Invitees)
@@ -240,8 +260,9 @@ Route::middleware(['auth', 'active'])->group(function () {
         Route::get('/media/{message}', [WhatsAppController::class, 'streamMedia'])->name('media');
     });
 
-    // Document Downloads
+    // Document Downloads & Previews
     Route::get('/documents/{document}/download', [DocumentController::class, 'download'])->name('documents.download');
+    Route::get('/documents/{document}/preview', [DocumentController::class, 'preview'])->name('documents.preview');
     Route::delete('/documents/{document}', [DocumentController::class, 'destroy'])->name('documents.destroy');
 
     // Reports and Performance Analytics

@@ -98,8 +98,14 @@
                 </span>
             </div>
             <div class="font-display font-extrabold text-2xl mt-2" style="color: var(--text-primary);">{{ $activeProjectsCount }} <span class="text-sm font-semibold" style="color: var(--text-muted);">Active</span></div>
-            <div class="mt-2 text-xs" style="color: var(--text-muted);">
-                My Clients: <strong>{{ $myClientsCount }}</strong> · Awaiting Receipt: <strong class="text-amber-600">{{ $dealsAwaitingReceipt }}</strong>
+            <div class="mt-2 flex flex-wrap items-center gap-1.5 text-[11px]" style="color: var(--text-muted);">
+                <span>My Clients: <strong>{{ $myClientsCount }}</strong></span>
+                @if(($myDelayedProjectsCount ?? 0) > 0)
+                    <span class="px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-600 dark:text-rose-400 font-bold">{{ $myDelayedProjectsCount }} Delayed</span>
+                @endif
+                @if(($myProjectsNeedingUpdateCount ?? 0) > 0)
+                    <span class="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 font-bold">{{ $myProjectsNeedingUpdateCount }} Need Update</span>
+                @endif
             </div>
         </a>
     </div>

@@ -14,6 +14,7 @@ class Document extends Model
     protected $fillable = [
         'lead_id',
         'deal_closure_request_id',
+        'client_project_id',
         'meeting_id',
         'uploaded_by',
         'file_name',
@@ -37,6 +38,11 @@ class Document extends Model
     public function dealClosureRequest(): BelongsTo
     {
         return $this->belongsTo(DealClosureRequest::class);
+    }
+
+    public function clientProject(): BelongsTo
+    {
+        return $this->belongsTo(ClientProject::class, 'client_project_id');
     }
 
     public function meeting(): BelongsTo
