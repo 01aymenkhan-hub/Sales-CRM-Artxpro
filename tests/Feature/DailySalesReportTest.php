@@ -125,5 +125,12 @@ class DailySalesReportTest extends TestCase
         $this->assertStringContainsString('Internal Developer Sync', $waText);
 
         $this->assertTrue(CrmNotification::where('user_id', $this->head->id)->exists());
+
+        $this->actingAs($this->activeRep)
+            ->get("/daily-reports/{$report->id}")
+            ->assertOk()
+            ->assertSee('report-card-preview-img', false)
+            ->assertSee('Copy Image')
+            ->assertDontSee('Download PNG Card');
     }
 }

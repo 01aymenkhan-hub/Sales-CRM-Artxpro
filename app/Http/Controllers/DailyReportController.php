@@ -88,7 +88,7 @@ class DailyReportController extends Controller
             abort(403, 'You can only view your own Daily Sales Reports.');
         }
 
-        $dailyReport->load('user');
+        $dailyReport->load('user.role');
         $coreFields = DailySalesReport::CORE_FIELDS;
         $canEdit = (int) $dailyReport->user_id === (int) $user->id || $user->isAdmin();
         $whatsappText = $dailyReport->formatForWhatsApp();
