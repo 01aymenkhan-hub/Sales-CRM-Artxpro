@@ -908,33 +908,56 @@ class GoogleCalendarService
         }
 
         $salesPerson = $meeting->salesPerson ?? $meeting->closer;
+        $businessName = $meeting->lead?->business_name ?? 'Client';
+        $cleanTitle = trim((string) $meeting->title);
+        $eventSummary = ($cleanTitle !== '' && stripos($cleanTitle, $businessName) === false)
+            ? "{$cleanTitle} — {$businessName}"
+            : ($cleanTitle ?: "Meeting — {$businessName}");
+
         $modeLabel = $meeting->isPhysical()
             ? 'Physical Meeting'
             : ($meeting->isLegacyZoom() ? 'Online Meeting (Zoom)' : 'Online Meeting (Google Meet)');
 
-        $description = "SalesCRM ArtxPro — {$modeLabel}\n"
-            . "Company: " . ($meeting->lead?->business_name ?? 'Client') . "\n"
-            . "Contact: " . ($meeting->lead?->client_name ?? 'N/A') . " (" . ($meeting->lead?->phone ?? 'N/A') . ")\n"
-            . "Sales Person: " . ($salesPerson?->name ?? 'N/A') . "\n"
-            . "Sales Head: " . ($meeting->salesHead?->name ?? 'Sales Head') . "\n"
-            . "Agenda: " . ($meeting->agenda ?: 'Sales Consultation') . "\n";
+        $contactLine = e((string) ($meeting->lead?->client_name ?? 'N/A'))
+            . ($meeting->lead?->phone ? ' (' . e($meeting->lead->phone) . ')' : '');
+
+        $teamParts = [];
+        if ($meeting->salesHead) {
+            $teamParts[] = e($meeting->salesHead->name) . ' (Sales Head)';
+        }
+        if ($salesPerson && (!$meeting->salesHead || $salesPerson->id !== $meeting->salesHead->id)) {
+            $teamParts[] = e($salesPerson->name) . ' (Sales Person)';
+        }
+
+        $descLines = [
+            '<b>SalesCRM ArtxPro</b> · ' . e($modeLabel),
+            '',
+            '<b>Client:</b> ' . e($businessName),
+            '<b>Contact:</b> ' . $contactLine,
+            '<b>Team:</b> ' . implode(' · ', $teamParts ?: ['ArtxPro Sales Team']),
+        ];
 
         $location = null;
         if ($meeting->isPhysical()) {
             $location = trim($meeting->location_address . ($meeting->location_details ? ' (' . $meeting->location_details . ')' : ''));
-            $description .= "\nLocation: {$location}\n";
+            $locHtml = e($location);
             if ($meeting->effective_maps_url) {
-                $description .= "Google Maps: " . $meeting->effective_maps_url . "\n";
+                $locHtml .= ' · <a href="' . e($meeting->effective_maps_url) . '">Open in Google Maps</a>';
             }
+            $descLines[] = '<b>Location:</b> ' . $locHtml;
         } elseif ($meeting->isLegacyZoom() && $meeting->zoom_join_url) {
             $location = $meeting->zoom_join_url;
-            $description .= "\nHistorical Zoom Join URL: " . $meeting->zoom_join_url . "\n";
+            $descLines[] = '<b>Meeting Link:</b> <a href="' . e($meeting->zoom_join_url) . '">Join Meeting</a>';
         } elseif (!empty($meeting->google_meet_url)) {
-            $description .= "\nGoogle Meet Link: " . $meeting->google_meet_url . "\n";
+            $descLines[] = '<b>Google Meet:</b> <a href="' . e($meeting->google_meet_url) . '">Join Google Meet</a>';
         }
 
+        $descLines[] = '';
+        $descLines[] = '<b>Agenda:</b><br>' . nl2br(e(trim((string) ($meeting->agenda ?: 'Sales Consultation'))));
+        $description = implode('<br>', $descLines);
+
         $payload = [
-            'summary' => '[' . ($meeting->isPhysical() ? 'Physical' : 'Google Meet') . '] ' . $meeting->title,
+            'summary' => $eventSummary,
             'description' => $description,
             'start' => [
                 'dateTime' => $meeting->scheduled_start_utc->toRfc3339String(),

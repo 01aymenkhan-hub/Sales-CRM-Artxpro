@@ -133,55 +133,86 @@ class SlackService
         $salesPerson = $meeting->salesPerson ?? $meeting->closer;
         $organizer = $meeting->organizer ?? $salesPerson ?? $meeting->salesHead;
         $tz = $meeting->client_timezone ?: 'Asia/Karachi';
-        $timePkt = $meeting->getLocalStart('Asia/Karachi')->format('D, M d, Y · g:i A') . ' PKT';
-        $mode = $meeting->isPhysical()
-            ? 'Physical Meeting'
-            : ($meeting->isLegacyZoom() ? 'Online Meeting (Zoom - Historical)' : 'Online Meeting (Google Meet)');
+        $startPkt = $meeting->getLocalStart('Asia/Karachi')->format('D, M d, Y · g:i A');
+        $endPkt = $meeting->getLocalEnd('Asia/Karachi')->format('g:i A');
+        $timeRange = "{$startPkt} – {$endPkt} PKT ({$meeting->duration_minutes}m)";
 
+        $business = $meeting->lead?->business_name ?? 'Client';
+        $contact = trim(($meeting->lead?->client_name ?? '') . ($meeting->lead?->phone ? ' · ' . $meeting->lead->phone : ''));
+        $cleanTitle = trim((string) $meeting->title);
+        $headline = ($cleanTitle !== '' && stripos($cleanTitle, $business) === false)
+            ? "{$cleanTitle} — {$business}"
+            : ($cleanTitle ?: $business);
+
+        $isPhysical = $meeting->isPhysical();
+        $providerLabel = $isPhysical ? 'Physical Meeting' : ($meeting->isLegacyZoom() ? 'Zoom (Historical)' : 'Google Meet');
+        $headerEmoji = $isPhysical ? '📍' : '🎥';
         $joinUrl = $meeting->effective_join_url;
-        $where = $meeting->isPhysical()
-            ? ($meeting->location_address . ($meeting->location_details ? ' · ' . $meeting->location_details : '') . ($meeting->effective_maps_url ? "\n<" . $meeting->effective_maps_url . '|Open in Google Maps>' : ''))
-            : ($joinUrl
-                ? '<' . $joinUrl . '|Join ' . ($meeting->isLegacyZoom() ? 'Zoom' : 'Google Meet') . '>'
-                : 'Google Meet Link Pending');
 
-        $inviteeList = $meeting->invitees->pluck('email')->implode(', ');
-        $statusLabel = ucfirst((string) $meeting->status);
-        $text = "New {$mode} scheduled: {$meeting->lead?->business_name} on {$timePkt} ({$tz}) — Status: {$statusLabel}";
+        $whereText = $isPhysical
+            ? trim($meeting->location_address . ($meeting->location_details ? ' (' . $meeting->location_details . ')' : ''))
+            : ($joinUrl ? "<{$joinUrl}|Join {$providerLabel}>" : 'Google Meet link pending');
 
-        $fields = [
-            ['type' => 'mrkdwn', 'text' => "*Client / Business:*\n{$meeting->lead?->business_name} ({$meeting->lead?->client_name})"],
-            ['type' => 'mrkdwn', 'text' => "*Organizer:*\n" . ($organizer?->name ?? 'N/A')],
-            ['type' => 'mrkdwn', 'text' => "*Date & Time:*\n{$timePkt} ({$meeting->duration_minutes}m)"],
-            ['type' => 'mrkdwn', 'text' => "*Timezone:*\n{$tz}"],
-            ['type' => 'mrkdwn', 'text' => "*Sales Head (Mandatory):*\n" . ($meeting->salesHead?->name ?? 'Assigned')],
-            ['type' => 'mrkdwn', 'text' => "*Status:*\n{$statusLabel}"],
-            ['type' => 'mrkdwn', 'text' => "*Mode:*\n{$mode}"],
-            ['type' => 'mrkdwn', 'text' => "*Meeting Link / Location:*\n{$where}"],
-        ];
-        if ($inviteeList !== '') {
-            $fields[] = ['type' => 'mrkdwn', 'text' => "*Invited Members:*\n{$inviteeList}"];
+        $teamLines = [];
+        if ($meeting->salesHead) {
+            $teamLines[] = 'Sales Head: ' . $meeting->salesHead->name;
         }
+        if ($salesPerson && (!$meeting->salesHead || $salesPerson->id !== $meeting->salesHead->id)) {
+            $teamLines[] = 'Sales Person: ' . $salesPerson->name;
+        }
+        if ($organizer && (!$salesPerson || $organizer->id !== $salesPerson->id) && (!$meeting->salesHead || $organizer->id !== $meeting->salesHead->id)) {
+            $teamLines[] = 'Organizer: ' . $organizer->name;
+        }
+
+        $statusLabel = ucfirst((string) $meeting->status);
+        $inviteeList = $meeting->invitees->pluck('email')->implode(', ');
+        $text = "{$providerLabel} Scheduled: {$headline} ({$timeRange})";
 
         $blocks = [
-            ['type' => 'header', 'text' => ['type' => 'plain_text', 'text' => "📅 {$mode} Scheduled"]],
-            ['type' => 'section', 'fields' => $fields],
-            ['type' => 'section', 'text' => ['type' => 'mrkdwn', 'text' => "*Agenda:* " . ($meeting->agenda ?: 'Sales Consultation')]],
+            ['type' => 'header', 'text' => ['type' => 'plain_text', 'text' => "{$headerEmoji} {$providerLabel} Scheduled", 'emoji' => true]],
+            ['type' => 'section', 'text' => ['type' => 'mrkdwn', 'text' => "*{$headline}*" . ($contact !== '' ? "\n{$contact}" : '')]],
+            ['type' => 'divider'],
+            [
+                'type' => 'section',
+                'fields' => [
+                    ['type' => 'mrkdwn', 'text' => "*When*\n{$timeRange}"],
+                    ['type' => 'mrkdwn', 'text' => "*Format & Status*\n{$providerLabel} · {$statusLabel} ({$tz})"],
+                    ['type' => 'mrkdwn', 'text' => "*Team*\n" . implode("\n", $teamLines ?: ['Assigned'])],
+                    ['type' => 'mrkdwn', 'text' => ($isPhysical ? "*Location*\n" : "*Meeting Link*\n") . $whereText],
+                ],
+            ],
+            ['type' => 'divider'],
+            ['type' => 'section', 'text' => ['type' => 'mrkdwn', 'text' => "*Agenda*\n> " . str_replace("\n", "\n> ", trim((string) ($meeting->agenda ?: 'Sales Consultation')))]],
         ];
 
-        if ($meeting->isOnline() && $joinUrl) {
-            $blocks[] = [
-                'type' => 'actions',
-                'elements' => [
-                    [
-                        'type' => 'button',
-                        'text' => ['type' => 'plain_text', 'text' => $meeting->isLegacyZoom() ? 'Join Zoom Meeting' : 'Join Google Meet'],
-                        'url' => $joinUrl,
-                        'style' => 'primary',
-                    ],
-                ],
+        $actionButtons = [];
+        if ($isPhysical && $meeting->effective_maps_url) {
+            $actionButtons[] = [
+                'type' => 'button',
+                'text' => ['type' => 'plain_text', 'text' => 'Open Google Maps', 'emoji' => true],
+                'url' => $meeting->effective_maps_url,
+                'style' => 'primary',
+            ];
+        } elseif (!$isPhysical && $joinUrl) {
+            $actionButtons[] = [
+                'type' => 'button',
+                'text' => ['type' => 'plain_text', 'text' => $meeting->isLegacyZoom() ? 'Join Zoom Meeting' : 'Join Google Meet', 'emoji' => true],
+                'url' => $joinUrl,
+                'style' => 'primary',
             ];
         }
+        $actionButtons[] = [
+            'type' => 'button',
+            'text' => ['type' => 'plain_text', 'text' => 'View in CRM'],
+            'url' => route('meetings.show', $meeting->id),
+        ];
+
+        $blocks[] = ['type' => 'actions', 'elements' => $actionButtons];
+
+        $footerText = 'SalesCRM ArtxPro'
+            . ($organizer ? ' · Organizer: ' . $organizer->name : '')
+            . ($inviteeList !== '' ? ' · Invited: ' . $inviteeList : '');
+        $blocks[] = ['type' => 'context', 'elements' => [['type' => 'mrkdwn', 'text' => $footerText]]];
 
         $this->dispatchAlert('meeting_scheduled', $text, $blocks);
     }
@@ -195,36 +226,42 @@ class SlackService
         $meeting->loadMissing(['lead', 'salesPerson', 'closer', 'salesHead', 'organizer']);
         $organizer = $meeting->organizer ?? $meeting->salesPerson ?? $meeting->closer ?? $meeting->salesHead;
         $tz = $meeting->client_timezone ?: 'Asia/Karachi';
-        $timePkt = $meeting->getLocalStart('Asia/Karachi')->format('D, M d, Y · g:i A') . ' PKT';
+        $startPkt = $meeting->getLocalStart('Asia/Karachi')->format('D, M d, Y · g:i A');
+        $endPkt = $meeting->getLocalEnd('Asia/Karachi')->format('g:i A');
+        $timeRange = "{$startPkt} – {$endPkt} PKT";
+        $business = $meeting->lead?->business_name ?? 'Client';
         $joinUrl = $meeting->effective_join_url;
-        $where = $meeting->isPhysical()
-            ? ($meeting->location_address . ($meeting->effective_maps_url ? ' · <' . $meeting->effective_maps_url . '|Google Maps>' : ''))
-            : ($joinUrl ? '<' . $joinUrl . '|Join Google Meet>' : 'Google Meet Link Pending');
+        $isPhysical = $meeting->isPhysical();
 
-        $text = "🔄 Meeting Rescheduled: {$meeting->lead?->business_name} moved to {$timePkt} ({$tz})";
+        $whereText = $isPhysical
+            ? trim($meeting->location_address . ($meeting->location_details ? ' (' . $meeting->location_details . ')' : ''))
+            : ($joinUrl ? "<{$joinUrl}|Join Google Meet>" : 'Google Meet link pending');
+
+        $text = "Meeting Rescheduled: {$business} moved to {$timeRange} ({$tz})";
         $blocks = [
-            ['type' => 'header', 'text' => ['type' => 'plain_text', 'text' => '🔄 Meeting Rescheduled']],
-            ['type' => 'section', 'fields' => [
-                ['type' => 'mrkdwn', 'text' => "*Client / Business:*\n{$meeting->lead?->business_name}"],
-                ['type' => 'mrkdwn', 'text' => "*Organizer:*\n" . ($organizer?->name ?? 'N/A')],
-                ['type' => 'mrkdwn', 'text' => "*New Date & Time:*\n{$timePkt}"],
-                ['type' => 'mrkdwn', 'text' => "*Timezone:*\n{$tz}"],
-                ['type' => 'mrkdwn', 'text' => "*Status:*\nConfirmed (Rescheduled)"],
-                ['type' => 'mrkdwn', 'text' => "*Meeting Link / Location:*\n{$where}"],
-            ]],
+            ['type' => 'header', 'text' => ['type' => 'plain_text', 'text' => '🔄 Meeting Rescheduled', 'emoji' => true]],
+            ['type' => 'section', 'text' => ['type' => 'mrkdwn', 'text' => "*{$meeting->title}* — {$business}"]],
+            ['type' => 'divider'],
+            [
+                'type' => 'section',
+                'fields' => [
+                    ['type' => 'mrkdwn', 'text' => "*New Date & Time*\n{$timeRange}"],
+                    ['type' => 'mrkdwn', 'text' => "*Status & Timezone*\nConfirmed · {$tz}"],
+                    ['type' => 'mrkdwn', 'text' => "*Organizer*\n" . ($organizer?->name ?? 'N/A')],
+                    ['type' => 'mrkdwn', 'text' => ($isPhysical ? "*Location*\n" : "*Meeting Link*\n") . $whereText],
+                ],
+            ],
         ];
 
-        if ($meeting->isOnline() && $joinUrl) {
-            $blocks[] = [
-                'type' => 'actions',
-                'elements' => [[
-                    'type' => 'button',
-                    'text' => ['type' => 'plain_text', 'text' => $meeting->isLegacyZoom() ? 'Join Zoom Meeting' : 'Join Google Meet'],
-                    'url' => $joinUrl,
-                    'style' => 'primary',
-                ]],
-            ];
+        $buttons = [];
+        if ($isPhysical && $meeting->effective_maps_url) {
+            $buttons[] = ['type' => 'button', 'text' => ['type' => 'plain_text', 'text' => 'Open Google Maps'], 'url' => $meeting->effective_maps_url, 'style' => 'primary'];
+        } elseif (!$isPhysical && $joinUrl) {
+            $buttons[] = ['type' => 'button', 'text' => ['type' => 'plain_text', 'text' => $meeting->isLegacyZoom() ? 'Join Zoom Meeting' : 'Join Google Meet'], 'url' => $joinUrl, 'style' => 'primary'];
         }
+        $buttons[] = ['type' => 'button', 'text' => ['type' => 'plain_text', 'text' => 'View in CRM'], 'url' => route('meetings.show', $meeting->id)];
+        $blocks[] = ['type' => 'actions', 'elements' => $buttons];
+        $blocks[] = ['type' => 'context', 'elements' => [['type' => 'mrkdwn', 'text' => 'SalesCRM ArtxPro · Rescheduled & Calendar Updated']]];
 
         $this->dispatchAlert('meeting_rescheduled', $text, $blocks);
     }
@@ -239,17 +276,22 @@ class SlackService
         $organizer = $meeting->organizer ?? $meeting->salesPerson ?? $meeting->closer ?? $meeting->salesHead;
         $tz = $meeting->client_timezone ?: 'Asia/Karachi';
         $timePkt = $meeting->getLocalStart('Asia/Karachi')->format('D, M d, Y · g:i A') . ' PKT';
+        $business = $meeting->lead?->business_name ?? 'Client';
 
-        $text = "❌ Meeting Cancelled: {$meeting->lead?->business_name} ({$timePkt}) — Reason: {$reason}";
+        $text = "Meeting Cancelled: {$business} ({$timePkt}) — Reason: {$reason}";
         $blocks = [
-            ['type' => 'header', 'text' => ['type' => 'plain_text', 'text' => '❌ Meeting Cancelled']],
-            ['type' => 'section', 'fields' => [
-                ['type' => 'mrkdwn', 'text' => "*Client / Business:*\n{$meeting->lead?->business_name}"],
-                ['type' => 'mrkdwn', 'text' => "*Organizer:*\n" . ($organizer?->name ?? 'N/A')],
-                ['type' => 'mrkdwn', 'text' => "*Scheduled Time:*\n{$timePkt} ({$tz})"],
-                ['type' => 'mrkdwn', 'text' => "*Status:*\nCancelled"],
-            ]],
-            ['type' => 'section', 'text' => ['type' => 'mrkdwn', 'text' => "*Cancellation Reason:* {$reason}"]],
+            ['type' => 'header', 'text' => ['type' => 'plain_text', 'text' => '❌ Meeting Cancelled', 'emoji' => true]],
+            ['type' => 'section', 'text' => ['type' => 'mrkdwn', 'text' => "*{$meeting->title}* — {$business}"]],
+            ['type' => 'divider'],
+            [
+                'type' => 'section',
+                'fields' => [
+                    ['type' => 'mrkdwn', 'text' => "*Original Slot*\n{$timePkt} ({$tz})"],
+                    ['type' => 'mrkdwn', 'text' => "*Organizer*\n" . ($organizer?->name ?? 'N/A')],
+                ],
+            ],
+            ['type' => 'section', 'text' => ['type' => 'mrkdwn', 'text' => "*Reason*\n> {$reason}"]],
+            ['type' => 'context', 'elements' => [['type' => 'mrkdwn', 'text' => 'SalesCRM ArtxPro · Status: Cancelled']]],
         ];
 
         $this->dispatchAlert('meeting_cancelled', $text, $blocks);
@@ -266,36 +308,39 @@ class SlackService
         $organizer = $meeting->organizer ?? $salesPerson ?? $meeting->salesHead;
         $tz = $meeting->client_timezone ?: 'Asia/Karachi';
         $timePkt = $meeting->getLocalStart('Asia/Karachi')->format('D, M d · g:i A') . ' PKT';
-        $mode = $meeting->isPhysical() ? 'Physical' : ($meeting->isLegacyZoom() ? 'Zoom (Historical)' : 'Google Meet');
+        $isPhysical = $meeting->isPhysical();
+        $mode = $isPhysical ? 'Physical' : ($meeting->isLegacyZoom() ? 'Zoom (Historical)' : 'Google Meet');
         $joinUrl = $meeting->effective_join_url;
-        $where = $meeting->isPhysical()
-            ? ($meeting->location_address . ($meeting->effective_maps_url ? ' · <' . $meeting->effective_maps_url . '|Google Maps>' : ''))
-            : ($joinUrl ? '<' . $joinUrl . '|Join ' . ($meeting->isLegacyZoom() ? 'Zoom' : 'Google Meet') . '>' : 'Google Meet Link Pending');
+        $business = $meeting->lead?->business_name ?? 'Client';
+        $whereText = $isPhysical
+            ? trim($meeting->location_address . ($meeting->location_details ? ' (' . $meeting->location_details . ')' : ''))
+            : ($joinUrl ? "<{$joinUrl}|Join {$mode}>" : 'Google Meet link pending');
 
-        $text = "⏰ Meeting Reminder ({$timeNotice}): {$meeting->lead?->business_name} at {$timePkt} ({$tz})";
+        $text = "Meeting Reminder ({$timeNotice}): {$business} at {$timePkt} ({$tz})";
         $blocks = [
-            ['type' => 'header', 'text' => ['type' => 'plain_text', 'text' => "⏰ Meeting in {$timeNotice} ({$mode})"]],
-            ['type' => 'section', 'fields' => [
-                ['type' => 'mrkdwn', 'text' => "*Client / Business:*\n{$meeting->lead?->business_name}"],
-                ['type' => 'mrkdwn', 'text' => "*Organizer:*\n" . ($organizer?->name ?? 'N/A')],
-                ['type' => 'mrkdwn', 'text' => "*Date & Time:*\n{$timePkt}"],
-                ['type' => 'mrkdwn', 'text' => "*Timezone / Status:*\n{$tz} · " . ucfirst((string) $meeting->status)],
-                ['type' => 'mrkdwn', 'text' => "*Attendees:*\n" . ($salesPerson?->name ?? 'N/A') . ' + ' . ($meeting->salesHead?->name ?? 'Sales Head')],
-                ['type' => 'mrkdwn', 'text' => "*Location / Link:*\n{$where}"],
-            ]],
+            ['type' => 'header', 'text' => ['type' => 'plain_text', 'text' => "⏰ Starts in {$timeNotice} — {$mode}", 'emoji' => true]],
+            ['type' => 'section', 'text' => ['type' => 'mrkdwn', 'text' => "*{$meeting->title}* — {$business}"]],
+            ['type' => 'divider'],
+            [
+                'type' => 'section',
+                'fields' => [
+                    ['type' => 'mrkdwn', 'text' => "*Time*\n{$timePkt} ({$tz})"],
+                    ['type' => 'mrkdwn', 'text' => "*Attendees*\n" . ($salesPerson?->name ?? 'N/A') . ' · ' . ($meeting->salesHead?->name ?? 'Sales Head')],
+                    ['type' => 'mrkdwn', 'text' => "*Organizer*\n" . ($organizer?->name ?? 'N/A')],
+                    ['type' => 'mrkdwn', 'text' => ($isPhysical ? "*Location*\n" : "*Meeting Link*\n") . $whereText],
+                ],
+            ],
         ];
 
-        if ($meeting->isOnline() && $joinUrl) {
-            $blocks[] = [
-                'type' => 'actions',
-                'elements' => [[
-                    'type' => 'button',
-                    'text' => ['type' => 'plain_text', 'text' => $meeting->isLegacyZoom() ? 'Join Zoom Meeting' : 'Join Google Meet'],
-                    'url' => $joinUrl,
-                    'style' => 'primary',
-                ]],
-            ];
+        $buttons = [];
+        if ($isPhysical && $meeting->effective_maps_url) {
+            $buttons[] = ['type' => 'button', 'text' => ['type' => 'plain_text', 'text' => 'Open Google Maps'], 'url' => $meeting->effective_maps_url, 'style' => 'primary'];
+        } elseif (!$isPhysical && $joinUrl) {
+            $buttons[] = ['type' => 'button', 'text' => ['type' => 'plain_text', 'text' => $meeting->isLegacyZoom() ? 'Join Zoom Meeting' : 'Join Google Meet'], 'url' => $joinUrl, 'style' => 'primary'];
         }
+        $buttons[] = ['type' => 'button', 'text' => ['type' => 'plain_text', 'text' => 'View in CRM'], 'url' => route('meetings.show', $meeting->id)];
+        $blocks[] = ['type' => 'actions', 'elements' => $buttons];
+        $blocks[] = ['type' => 'context', 'elements' => [['type' => 'mrkdwn', 'text' => 'SalesCRM ArtxPro · Automated Reminder']]];
 
         $this->dispatchAlert('meeting_reminder', $text, $blocks);
     }

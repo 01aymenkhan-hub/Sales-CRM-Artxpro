@@ -5,6 +5,7 @@ namespace App\Mail;
 use App\Models\Meeting;
 use Illuminate\Bus\Queueable;
 use Illuminate\Mail\Mailable;
+use Illuminate\Mail\Mailables\Address;
 use Illuminate\Mail\Mailables\Content;
 use Illuminate\Mail\Mailables\Envelope;
 use Illuminate\Queue\SerializesModels;
@@ -21,11 +22,18 @@ class MeetingInvitedMail extends Mailable
 
     public function envelope(): Envelope
     {
-        $modeTag = $this->meeting->isPhysical() ? 'Physical Meeting' : 'Online Meeting';
         $company = $this->meeting->lead?->business_name ?? 'Client';
+        $title = trim((string) $this->meeting->title);
+        $label = ($title !== '' && stripos($title, $company) === false)
+            ? "{$title} — {$company}"
+            : ($title ?: $company);
+
+        $fromAddress = (string) config('mail.from.address', 'noreply@artxpro.com');
+        $fromName = (string) config('mail.from.name', 'SalesCRM ArtxPro');
 
         return new Envelope(
-            subject: "[SalesCRM ArtxPro] {$modeTag} Invitation: {$company} — {$this->meeting->title}",
+            from: new Address($fromAddress, $fromName ?: 'SalesCRM ArtxPro'),
+            subject: "Meeting Invitation: {$label}",
         );
     }
 
